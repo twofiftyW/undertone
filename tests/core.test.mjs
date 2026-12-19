@@ -554,7 +554,7 @@ test('downloaded songs resolve from the device without resolving an internet str
   assert.equal(canDownload({ source: 'youtube', kind: 'video', remoteId: 'ao4RCon11eY' }), false);
 });
 
-test('a Monochrome cache miss resolves locally, with offline-only playback and other sources preserved', async () => {
+test('a Monochrome cache miss resolves through the playback session, with offline-only playback and other sources preserved', async () => {
   const track = { source: 'monochrome', remoteId: '159277913216937984', duration: 132 };
   const noEngine = () => assert.fail('A deterministic stream URL started the music engine');
   const native = { invoke: async (name, args) => {
@@ -562,9 +562,10 @@ test('a Monochrome cache miss resolves locally, with offline-only playback and o
     assert.deepEqual(args, { id: track.remoteId, source: track.source });
     return null;
   } };
-  const expected = { url: 'https://tracks.monochrome.st/track/159277913216937984', format: 'flac', duration: 132 };
-  assert.deepEqual(await resolveCatalogAudio(track, native, noEngine), expected);
-  assert.deepEqual(await resolveCatalogAudio(track, null, noEngine, true), expected);
+  const expected = { url: 'https://apiv2.monochrome.st/default/track/159277913216937984?s=test', format: 'flac', duration: 132 };
+  const signed = (op, args) => { assert.equal(op, 'resolve'); assert.equal(args.track, track); return expected; };
+  assert.deepEqual(await resolveCatalogAudio(track, native, signed), expected);
+  assert.deepEqual(await resolveCatalogAudio(track, null, signed, true), expected);
   assert.equal(await resolveCatalogAudio(track, native, noEngine, false, true), null);
 
   for (const other of [{ source: 'youtube', remoteId: 'ao4RCon11eY' }, { ...track, remoteId: 'mono:track:' + track.remoteId }]) {

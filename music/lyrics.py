@@ -1,4 +1,4 @@
-"""LRCLIB lookup and persistent per-device lyrics for individual recordings."""
+"""Musixmatch subtitles and lyrics, with Genius song matching."""
 import hashlib
 import json
 import os
@@ -11,15 +11,9 @@ import unicodedata
 import requests
 
 
-ENDPOINT = 'https://lrclib.net/api/get'
-SEARCH_ENDPOINT = 'https://lrclib.net/api/search'
 USER_AGENT = 'Undertone-Lyrics/1.0 (https://github.com/twofiftyW/undertone)'
 MAX_RESPONSE = 2 * 1024 * 1024
 MAX_BRIDGE_BYTES = 256 * 1024
-BUSY = 'LRCLIB is busy. Try again later.'
-UNAVAILABLE = 'Couldn’t reach LRCLIB. Check your connection and try again.'
-SYNC_RECHECK = 7 * 24 * 3600
-RETRY_RECHECK = 3600
 STAMP = r'\d{1,3}:[0-5]\d(?:[.:]\d{1,3})?'
 LINE_STAMPS = re.compile(r'^(?:[ \t]*\[' + STAMP + r'\])+')
 WORD_STAMP = re.compile('<' + STAMP + '>')
@@ -53,7 +47,7 @@ def atomic_write(path, value):
 
 def normalized(record):
     if not isinstance(record, dict) or not isinstance(record.get('instrumental'), bool):
-        raise ValueError('LRCLIB returned an unreadable response.')
+        raise ValueError('The lyrics provider returned an unreadable response.')
     result = {'instrumental': record['instrumental']}
     for field in ('syncedLyrics', 'plainLyrics'):
         value = record.get(field)
@@ -63,7 +57,7 @@ def normalized(record):
         result['syncedLyrics'] = None
     # Android sends the normalized record back in one WebView bridge message.
     if len(json.dumps(result, ensure_ascii=False).encode('utf-8')) > MAX_BRIDGE_BYTES:
-        raise ValueError('LRCLIB returned too much data for this recording.')
+        raise ValueError('The lyrics provider returned too much data for this recording.')
     return result if any(result.values()) else None
 
 
@@ -76,196 +70,114 @@ def read_cached(path):
         return None, 0
 
 
-def lookup(args):
-    key = args.get('key')
-    if not isinstance(key, str) or not key:
-        key = json.dumps([args.get(field) for field in ('artist', 'title', 'album', 'duration')])
-    name = hashlib.sha256(key.encode('utf-8', errors='surrogatepass')).hexdigest()
-    downloads = os.environ.get('UNDERTONE_DOWNLOAD_DIR')
-    directory = Path(downloads).parent / 'lyrics' if downloads else None
-    path = directory / (name + '.json') if directory else None
-    # A concurrent plain lookup can never overwrite an upgraded timed copy.
-    synced_path = directory / (name + '.synced.json') if directory else None
-    cached, recheck = (None, 0)
-    if path:
-        cached, _ = read_cached(synced_path)
-        if cached:
-            return cached
-        cached, recheck = read_cached(path)
-    if cached:
-        if cached['instrumental'] or cached['syncedLyrics'] or args.get('cacheOnly') is True or time.time() < recheck:
-            return cached
-        if args.get('refreshSync') is not True:
-            # Display stored words immediately, even if the provider is unreachable.
-            return {**cached, 'refreshSync': True}
-    if args.get('cacheOnly') is True:
-        return None
-
-    try:
-        result, checked = fetch(args, directory, cached)
-    except ValueError:
-        if not cached:
-            raise
-        result, checked = cached, False
-    if result:
-        if path:
-            try:
-                if result['syncedLyrics']:
-                    atomic_write(synced_path, result)
-                else:
-                    atomic_write(path, {**result, 'nextSyncCheck': time.time() + (SYNC_RECHECK if checked else RETRY_RECHECK)})
-                return result
-            except OSError:
-                saved, _ = read_cached(synced_path if result['syncedLyrics'] else path)
-                if saved == result:
-                    return result
-        result['storageFailed'] = True
-    return result
-
-
-def folded(value):
-    text = unicodedata.normalize('NFKC', value).casefold() if isinstance(value, str) else ''
-    return re.sub(r'[\W_]+', ' ', text).strip()
-
-
-FEATURE = re.compile(r'\s*[\[(](?:feat(?:uring)?\.?|ft\.?)\s+([^\])]+)[\])]\s*$', re.IGNORECASE)
-CREDIT_SEPARATOR = re.compile(r'\s*(?:[,;&]|\bfeat(?:uring)?\.?\s+|\bft\.?\s+)\s*', re.IGNORECASE)
-
-
-def credits(title, artist):
-    feature = FEATURE.search(title)
-    extra = feature.group(1) if feature else ''
-    title = title[:feature.start()] if feature else title
-    names = list(filter(None, map(folded, CREDIT_SEPARATOR.split(artist + ',' + extra))))
-    return folded(title), names
-
-
-def select_record(rows, params, plain, exact):
-    if not isinstance(rows, list):
-        raise ValueError('LRCLIB returned an unreadable response.')
-    title, artists = credits(params['track_name'], params['artist_name'])
-    duration = params.get('duration') or exact.get('duration')
-    album = folded(params.get('album_name') or exact.get('albumName'))
-    words = folded(plain.get('plainLyrics')) if plain else ''
-    best = None
-    best_rank = None
-    for row in rows:
-        if not isinstance(row, dict) or not isinstance(row.get('trackName'), str) or not isinstance(row.get('artistName'), str):
-            continue
-        if row.get('instrumental') is not False:
-            continue
-        candidate, names = credits(row['trackName'], row['artistName'])
-        if candidate != title or not artists or not names or artists[0] != names[0]:
-            continue
-        candidate_words = folded(row.get('plainLyrics'))
-        same_words = bool(words) and candidate_words == words
-        if words and candidate_words and not same_words:
-            original, alternative = set(words.split()), set(candidate_words.split())
-            if len(original & alternative) < len(original | alternative) * .6:
-                continue
-        same_album = bool(album) and album == folded(row.get('albumName'))
-        credited, candidate_credits = set(artists), set(names)
-        same_artists = credited == candidate_credits
-        # Do not substitute a cover, remix or a similarly named album result.
-        if not same_artists and not (same_words and (credited <= candidate_credits or candidate_credits <= credited)):
-            continue
-        if album and not same_album and not same_words:
-            continue
-        seconds = row.get('duration')
-        if isinstance(duration, (float, int)) and duration > 0:
-            if not isinstance(seconds, (float, int)) or not duration - 2 <= seconds <= duration + 2:
-                continue
-            difference = abs(duration - seconds)
-        elif same_album and same_artists:
-            difference = 0
-        else:
-            continue
+def credentials(args):
+    directory = os.environ.get('UNDERTONE_DOWNLOAD_DIR')
+    path = Path(directory).parent / 'lyrics-keys.json' if directory else None
+    keys = {}
+    if path and path.is_file():
         try:
-            record = normalized(row)
-        except ValueError:
-            continue
-        if not record or (plain and not record['syncedLyrics']):
-            continue
-        rank = (bool(record['syncedLyrics']), same_words, same_album, same_artists, -difference)
-        if best_rank is None or rank > best_rank:
-            best_rank, best = rank, record
-    return best
-
-
-def fetch(args, directory, cached=None):
-    params = {}
-    for field, parameter in (('title', 'track_name'), ('artist', 'artist_name'), ('album', 'album_name')):
-        value = args.get(field)
-        if isinstance(value, str) and value.strip():
-            params[parameter] = value.strip()[:300]
-    if 'track_name' not in params or 'artist_name' not in params:
-        return cached, False
-    duration = args.get('duration')
-    if isinstance(duration, (float, int)) and 1 <= duration <= 3600:
-        params['duration'] = round(duration)
-
-    # Desktop starts a new engine process for each request, so keep the
-    # provider's Retry-After deadline across requests and app restarts.
-    retry_file = directory / 'retry-after' if directory else None
-    retry_at = 0
-    if retry_file:
-        try:
-            retry_at = float(retry_file.read_text('ascii'))
+            keys = json.loads(path.read_text())
         except (OSError, ValueError):
             pass
-    if time.time() < retry_at:
-        raise ValueError(BUSY)
+    if args.get('saveKeys'):
+        if not path:
+            raise ValueError('Use the installed app to save keys.')
+        for name in ('musixmatch', 'genius'):
+            if name in args:
+                key = str(args[name]).strip()
+                if len(key) > 512 or not key.isascii() or not key.isprintable():
+                    raise ValueError('Invalid API credential.')
+                keys[name] = key
+        atomic_write(path, keys)
+    return (keys.get('musixmatch') or os.getenv('MUSIXMATCH_API_KEY'),
+            keys.get('genius') or os.getenv('GENIUS_ACCESS_TOKEN'))
 
-    deadline = time.monotonic() + 20
-    exact = {} if cached else request(ENDPOINT, params, retry_file, deadline)
-    plain = cached or (normalized(exact) if exact is not None else None)
-    if plain and (plain['instrumental'] or plain['syncedLyrics']):
-        return plain, True
-    # Look past a plain-only exact match, allowing a featured artist to be
-    # credited in either the artist list or the title of another submission.
-    search_title = FEATURE.sub('', params['track_name']).strip()
-    search_artist = CREDIT_SEPARATOR.split(params['artist_name'], maxsplit=1)[0].strip()
+
+def request(url, params, token=None):
+    headers = {'User-Agent': USER_AGENT}
+    if token:
+        headers['Authorization'] = 'Bearer ' + token
+    with requests.get(url, params=params, headers=headers, allow_redirects=False,
+                      timeout=(4, 8), stream=True) as response:
+        if response.status_code != 200:
+            return {}
+        data = bytearray()
+        for block in response.iter_content(65536):
+            data.extend(block)
+            if len(data) > MAX_RESPONSE:
+                return {}
+        return json.loads(data)
+
+
+def musixmatch(query, key):
+    params = dict(query, apikey=key, format='json')
+    for kind in ('subtitle', 'lyrics'):
+        try:
+            data = request('https://api.musixmatch.com/ws/1.1/matcher.' + kind + '.get',
+                           dict(params, subtitle_format='lrc') if kind == 'subtitle' else params)
+            message = data['message']
+            code = message['header']['status_code']
+            if code == 401:
+                break
+            if code != 200:
+                continue
+            record = message['body'][kind]
+            if record.get('restricted'):
+                continue
+            body = record.get(kind + '_body')
+            result = normalized({'instrumental': bool(record.get('instrumental')),
+                                 'syncedLyrics' if kind == 'subtitle' else 'plainLyrics': body})
+            if result:
+                return dict(result, provider='Musixmatch', copyright=str(record.get('lyrics_copyright') or '')[:500])
+        except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
+            continue
+
+
+def words(value):
+    return ''.join(c for c in unicodedata.normalize('NFKC', value).casefold() if c.isalnum())
+
+
+def genius(title, artist, token):
     try:
-        rows = request(SEARCH_ENDPOINT, {'track_name': search_title, 'artist_name': search_artist}, retry_file, deadline)
-        match = select_record([] if rows is None else rows, params, plain, exact or {})
-        return match or plain, True
-    except ValueError:
-        if not plain:
-            raise
-        return plain, False
+        data = request('https://api.genius.com/search', {'q': artist + ' ' + title}, token)
+        for hit in data['response']['hits']:
+            song = hit['result']
+            if (hit.get('type') == 'song' and words(song['title']) == words(title)
+                    and words(song['primary_artist']['name']) in words(artist)
+                    and re.fullmatch(r'https://genius\.com/[\w%-]+', song['url'])):
+                return song['url']
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
+        pass
 
 
-def request(endpoint, params, retry_file, deadline):
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise ValueError(UNAVAILABLE)
-    try:
-        with requests.get(endpoint, params=params, headers={'User-Agent': USER_AGENT},
-                          timeout=(min(4, remaining), min(10, remaining)), stream=True, allow_redirects=False) as response:
-            if response.status_code == 404:
-                return None
-            if response.status_code in (429, 503):
-                delay = response.headers.get('Retry-After', '')
-                seconds = int(delay) if delay.isascii() and delay.isdecimal() and len(delay) <= 8 else 60
-                if retry_file:
-                    try:
-                        atomic_write(retry_file, time.time() + seconds)
-                    except OSError:
-                        pass
-                raise ValueError(BUSY)
-            if response.status_code != 200:
-                raise ValueError(UNAVAILABLE)
-            content = bytearray()
-            for chunk in response.iter_content(32768):
-                if time.monotonic() > deadline:
-                    raise ValueError(UNAVAILABLE)
-                content.extend(chunk)
-                if len(content) > MAX_RESPONSE:
-                    raise ValueError('LRCLIB returned too much data for this recording.')
-    except requests.RequestException as error:
-        raise ValueError(UNAVAILABLE) from error
-
-    try:
-        return json.loads(content)
-    except (UnicodeError, ValueError) as error:
-        raise ValueError('LRCLIB returned an unreadable response.') from error
+def lookup(args):
+    from urllib.parse import quote
+    mx, access = credentials(args)
+    if args.get('saveKeys') or args.get('keyStatus'):
+        return {'musixmatch': bool(mx), 'genius': bool(access)}
+    title, artist = (str(args.get(k) or '').strip()[:350] for k in ('title', 'artist'))
+    if not title or not artist:
+        return None
+    # Keep previously saved lyrics readable with no new requests to their provider.
+    key = args.get('key') or json.dumps([args.get(k) for k in ('artist', 'title', 'album', 'duration')])
+    name = hashlib.sha256(key.encode('utf-8', errors='surrogatepass')).hexdigest()
+    directory = os.getenv('UNDERTONE_DOWNLOAD_DIR')
+    if directory:
+        for ext in ('.synced.json', '.json'):
+            saved, _ = read_cached(Path(directory).parent / 'lyrics' / (name + ext))
+            if saved:
+                return dict(saved, provider='Offline')
+    if args.get('cacheOnly'):
+        return None
+    if mx:
+        query = {'q_track': title, 'q_artist': artist}
+        if args.get('duration'):
+            query['f_subtitle_length'] = args['duration']
+            query['f_subtitle_length_max_deviation'] = 5
+        result = musixmatch(query, mx)
+        if result:
+            return result
+    # The Genius API supplies the canonical song page, not licensed lyric text.
+    match = genius(title, artist, access) if access else None
+    return {'geniusURL': match or 'https://genius.com/search?q=' + quote(artist + ' ' + title, safe=''),
+            'matched': bool(match), 'needsKey': not mx}

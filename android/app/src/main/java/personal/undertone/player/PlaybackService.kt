@@ -69,7 +69,9 @@ class PlaybackService : Service() {
     companion object {
         @Volatile var running = false
         @Volatile var snapshot = "{\"index\":-1,\"playing\":false,\"loading\":false,\"position\":0,\"duration\":0}"
-        @Volatile var queueSnapshot = "{\"tracks\":[],\"index\":-1}"
+        // Only serialize the potentially large queue when a WebView reattaches.
+        @Volatile private var published: JSONObject? = null
+        val queueSnapshot: String get() = published?.toString() ?: """{"tracks":[],"index":-1}"""
         private val pendingQueues = LinkedHashMap<String, String>()
         @Synchronized fun queueRequest(payload: String): String {
             val id = UUID.randomUUID().toString()
@@ -105,6 +107,10 @@ class PlaybackService : Service() {
     private val playbackOrder = PlaybackOrder()
     private var repeat = "off"
     private var volume = 0.8f
+    private var bands: JSONArray? = null
+    private val equalizer = SessionEqualizer()
+    private val meter = WaveMeter()
+    private var meterVisible = false
     private var error = ""
     private var resumeAfterFocus = false
     private var sessionId = ""
@@ -126,7 +132,10 @@ class PlaybackService : Service() {
     }
 
     private val ticker = object : Runnable {
-        override fun run() { refresh(false); handler.postDelayed(this, 250) }
+        override fun run() {
+            if (prepared && isPlaying()) refresh(false)
+            handler.postDelayed(this, if (prepared && wantsPlay) 300 else 800)
+        }
     }
 
     override fun onCreate() {
@@ -181,6 +190,7 @@ class PlaybackService : Service() {
                             shuffle = payload.optBoolean("shuffle", false)
                             updateOrder()
                             repeat = payload.optString("repeat", "off")
+                            bands = payload.optJSONArray("bands")
                             volume = payload.optDouble("volume", 0.8).toFloat().coerceIn(0f, 1f)
                             startForeground(NOTIFICATION, notification())
                             loadTrack()
@@ -201,6 +211,14 @@ class PlaybackService : Service() {
                 "next" -> advance(1)
                 "previous" -> previous()
                 "seek" -> seek(((value.toDoubleOrNull() ?: 0.0) * 1000).toLong())
+                "meter" -> {
+                    meterVisible = value == "true"
+                    if (!meterVisible) meter.release()
+                }
+                "equalizer" -> {
+                    bands = if (value == "null") null else JSONArray(value)
+                    if (prepared) equalizer.apply(player!!.audioSessionId, bands)
+                }
                 "volume" -> { volume = (value.toFloatOrNull() ?: volume).coerceIn(0f, 1f); applyVolume() }
                 "shuffle" -> { shuffle = value == "true"; updateOrder() }
                 "repeat" -> { repeat = if (value in setOf("off", "one", "all")) value else "off" }
@@ -214,7 +232,7 @@ class PlaybackService : Service() {
 
     private fun validSource(value: String): Boolean {
         val uri = Uri.parse(value)
-        if (uri.scheme == "https") return uri.host == "tracks.monochrome.st" || uri.host?.endsWith(".googlevideo.com") == true || uri.host == "discoveryprovider.audius.co"
+        if (uri.scheme == "https") return uri.host == "apiv2.monochrome.st" || uri.host?.endsWith(".googlevideo.com") == true || uri.host == "discoveryprovider.audius.co"
         if (uri.scheme != null) return false
         val file = File(value)
         return listOf("audio", "downloads").any { file.canonicalPath.startsWith(File(filesDir, it).canonicalPath + File.separator) } && file.isFile
@@ -249,7 +267,13 @@ class PlaybackService : Service() {
         if (source == "monochrome" && MONOCHROME_ID.matches(id)) {
             // An existing download still goes through the engine's complete-file and format checks.
             if (!File(filesDir, "downloads/$id.flac").isFile) {
-                return if (offlineOnly) null else "https://tracks.monochrome.st/track/$id"
+                if (offlineOnly) return null
+                val access = runCatching { JSONObject(File(cacheDir, "music/playback-session.json").readText()) }.getOrNull()
+                if (access == null || access.optLong("expires") <= System.currentTimeMillis() / 1000)
+                    error("Open Undertone and press Play to verify Monochrome.")
+                val uri = Uri.parse("https://apiv2.monochrome.st/default/track/$id").buildUpon()
+                access.optString("session").takeIf { it.isNotBlank() }?.let { uri.appendQueryParameter("s", it) }
+                return uri.build().toString()
             }
         }
         val result = Engine.call(applicationContext, "resolve_track", JSONObject().put("track", track).put("offlineOnly", offlineOnly))
@@ -284,6 +308,7 @@ class PlaybackService : Service() {
             load.ready = true
             applyVolume()
             if (load === activeLoad) {
+                equalizer.apply(media.audioSessionId, bands)
                 if (wantsPlay) play() else refresh()
             } else {
                 // The completion listener can start this same player if Android cannot link the pair.
@@ -359,7 +384,7 @@ class PlaybackService : Service() {
 
     private fun trackKey(position: Int): String = tracks.optJSONObject(position)?.let { it.optString("queueKey", it.optString("id", "")) } ?: ""
 
-    private fun publishQueue() { queueSnapshot = JSONObject().put("tracks", tracks).put("index", index).put("session", sessionId).toString() }
+    private fun publishQueue() { published = JSONObject().put("tracks", tracks).put("index", index).put("session", sessionId) }
 
     private fun metadata() {
         val track = tracks.optJSONObject(index) ?: return
@@ -378,7 +403,7 @@ class PlaybackService : Service() {
     }
 
     private fun source(target: MediaPlayer, uri: String) {
-        if (uri.startsWith("https://")) target.setDataSource(this, Uri.parse(uri), mapOf("User-Agent" to "Undertone/${BuildConfig.VERSION_NAME}")) else target.setDataSource(uri)
+        if (uri.startsWith("https://") && !uri.startsWith("https://apiv2.monochrome.st/")) target.setDataSource(this, Uri.parse(uri), mapOf("User-Agent" to "Undertone/${BuildConfig.VERSION_NAME}")) else target.setDataSource(uri)
     }
 
     private fun newPlayer(load: TrackLoad): MediaPlayer = MediaPlayer().apply {
@@ -443,9 +468,10 @@ class PlaybackService : Service() {
         val length = duration()
         prepareNext(playing, pos, length)
         val upcoming = nextLoad?.takeUnless { it.failed }
-        snapshot = JSONObject().put("index", index).put("key", trackKey(index)).put("session", sessionId).put("serial", serial).put("playedAt", playedAt).put("nextKey", upcoming?.key.orEmpty()).put("nextPrepared", upcoming?.ready == true).put("handoffs", handoffs).put("playing", playing).put("loading", loading).put("position", pos / 1000.0).put("duration", length / 1000.0).put("shuffle", shuffle).put("repeat", repeat).put("error", error).toString()
+        val level = if (meterVisible && playing) meter.sample(this, player!!.audioSessionId) else 0.0
+        snapshot = JSONObject().put("wave", meter.envelope).put("level", level).put("index", index).put("key", trackKey(index)).put("session", sessionId).put("serial", serial).put("playedAt", playedAt).put("upcoming", chooseNext(1, false)).put("eqError", equalizer.unavailable).put("nextKey", upcoming?.key.orEmpty()).put("nextPrepared", upcoming?.ready == true).put("handoffs", handoffs).put("playing", playing).put("loading", loading).put("position", pos / 1000.0).put("duration", length / 1000.0).put("shuffle", shuffle).put("repeat", repeat).put("error", error).toString()
         val state = if (loading) PlaybackState.STATE_BUFFERING else if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
-        session.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP).setState(state, pos, if (playing) 1f else 0f).build())
+        if (notify) session.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP).setState(state, pos, if (playing) 1f else 0f).build())
         if (notify && index >= 0) getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
     }
 
@@ -462,6 +488,8 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         clearNext()
+        meter.release()
+        equalizer.release()
         workers.shutdownNow()
         handler.removeCallbacksAndMessages(null)
         player?.release()
@@ -473,7 +501,7 @@ class PlaybackService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         running = false
         snapshot = "{\"index\":-1,\"playing\":false,\"loading\":false,\"position\":0,\"duration\":0}"
-        queueSnapshot = "{\"tracks\":[],\"index\":-1}"
+        published = null
         super.onDestroy()
     }
 }

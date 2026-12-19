@@ -1,6 +1,6 @@
 import { BrowserPlayer } from './player.js';
 
-const catalogTrack = /^https:\/\/tracks\.monochrome\.st\/track\/\d{17,20}$/;
+const catalogTrack = /^https:\/\/(?:tracks\.monochrome\.st|apiv2\.monochrome\.st\/default)\/track\/\d{17,20}(?:\?s=[^#]*)?$/;
 const recordingId = /^\d{17,20}$/;
 
 // WebView2 can report an interrupted HTTP response as an unsupported format,
@@ -45,7 +45,7 @@ export class WindowsCatalogPlayer extends BrowserPlayer {
     const id = this._getRecordingId();
     const session = {
       controller: new AbortController(),
-      retryURL: typeof id === 'string' && recordingId.test(id) ? new URL(id, this.src).href : this.src,
+      retryURL: typeof id === 'string' && recordingId.test(id) ? new URL(id + new URL(this.src).search, this.src).href : this.src,
       retried: false
     };
     this._session = session;

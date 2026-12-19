@@ -1,182 +1,80 @@
-"""LRCLIB response handling and offline lookup through the shipped music bridge."""
-from concurrent.futures import ThreadPoolExecutor
-import hashlib
+"""Exercise the shipped provider order and the existing per-device cache."""
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'music'))
-import android_bridge
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'music'))
 import backend
 import lyrics
+import monochrome
 
 
-def response(status=200, record=None):
-    mock = MagicMock(status_code=status, headers={})
-    mock.__enter__.return_value = mock
-    mock.iter_content.return_value = [json.dumps(record).encode()]
-    return mock
-
-
-class LyricsTest(unittest.TestCase):
+class ProviderTest(unittest.TestCase):
     def setUp(self):
-        self.folder = tempfile.TemporaryDirectory()
-        self.addCleanup(self.folder.cleanup)
-        self.root = Path(self.folder.name)
-        self.directory = self.root / 'lyrics'
-        env = patch.dict(os.environ, {'UNDERTONE_DOWNLOAD_DIR': str(self.root / 'downloads')})
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        env = patch.dict(os.environ, UNDERTONE_DOWNLOAD_DIR=str(self.root / 'downloads'),
+                         UNDERTONE_CACHE_DIR=str(self.root / 'cache'),
+                         MUSIXMATCH_API_KEY='', GENIUS_ACCESS_TOKEN='')
         env.start()
         self.addCleanup(env.stop)
-        self.args = {'title': 'Song', 'artist': 'Артист', 'album': 'Album', 'duration': 201.4, 'key': '../track'}
-        self.plain = {'plainLyrics': 'First line', 'syncedLyrics': None, 'instrumental': False}
+        self.args = dict(key='abc', artist='Night Shift', title='Lights', duration=87)
 
-    def lookup(self, **args):
-        return backend.dispatch('lyrics', {**self.args, **args})
+    def lookup(self, **kw):
+        return backend.dispatch('lyrics', {**self.args, **kw})
 
-    def test_only_fetch_on_request_and_find_by_stable_key_in_mobile_bridge(self):
-        record = {**self.plain, 'syncedLyrics': '[00:02.10] First line'}
-        with patch('lyrics.requests.get', return_value=response(record=record)) as get:
-            self.assertIsNone(self.lookup(cacheOnly=True))
-            get.assert_not_called()
-            self.assertFalse(self.directory.exists())
-            self.assertEqual(self.lookup(), record)
+    def test_device_keys_and_timing(self):
+        self.assertEqual(self.lookup(saveKeys=True, musixmatch='test', genius='test'),
+                         {'musixmatch': True, 'genius': True})
+        self.assertEqual((self.root / 'lyrics-keys.json').stat().st_mode & 0o077, 0)
+        record = {'message': {'header': {'status_code': 200},
+                              'body': {'subtitle': {'subtitle_body': '[00:02.03]First'}}}}
+        with patch('lyrics.request', return_value=record) as get:
+            self.assertEqual(self.lookup()['syncedLyrics'], '[00:02.03]First')
             get.assert_called_once()
-            self.assertEqual(get.call_args.args, ('https://lrclib.net/api/get',))
-            self.assertEqual(get.call_args.kwargs['params'],
-                             {'track_name': 'Song', 'artist_name': 'Артист', 'album_name': 'Album', 'duration': 201})
-            self.assertIn('Undertone', get.call_args.kwargs['headers']['User-Agent'])
-        self.assertEqual(len(list(self.directory.glob('*.json'))), 1)
-        with patch('lyrics.requests.get', side_effect=AssertionError('unexpected network access')):
-            for only in (True, False):
-                request = {'operation': 'lyrics', 'args': {'key': '../track', 'cacheOnly': only}}
-                self.assertEqual(android_bridge.dispatch('music', request), record)
+            self.assertTrue(get.call_args.args[0].endswith('matcher.subtitle.get'))
+        self.assertFalse(self.lookup(saveKeys=True, musixmatch='', genius='')['musixmatch'])
 
-    def test_plain_and_instrumental_results_persist(self):
-        instrumental = {'plainLyrics': None, 'syncedLyrics': None, 'instrumental': True}
-        for key, record in [('plain', self.plain), ('instrumental', instrumental)]:
-            replies = [response(record=record)] if record['instrumental'] else [response(record=record), response(record=[])]
-            with patch('lyrics.requests.get', side_effect=replies) as get:
-                self.assertEqual(self.lookup(key=key, album='', duration=0), record)
-                self.assertEqual(set(get.call_args.kwargs['params']), {'track_name', 'artist_name'})
-                self.assertEqual(self.lookup(key=key, cacheOnly=True), record)
+    def test_plain_fallback(self):
+        record = {'message': {'header': {'status_code': 200}, 'body': {'lyrics': {'lyrics_body': 'First'}}}}
+        with patch.dict(os.environ, MUSIXMATCH_API_KEY='test'), patch('lyrics.request', side_effect=[{}, record]):
+            self.assertEqual(self.lookup()['plainLyrics'], 'First')
 
-    def test_missing_and_transient_errors_can_retry(self):
-        with patch('lyrics.requests.get', side_effect=[
-            response(404), response(record=[]), lyrics.requests.ConnectionError(), response(record=self.plain), response(record=[])
-        ]):
-            self.assertIsNone(self.lookup())
-            with self.assertRaises(ValueError):
-                self.lookup()
+    def test_genius_fallback_and_url_validation(self):
+        hit = dict(title='Lights', primary_artist={'name': 'Night Shift'}, url='https://genius.com/Night-shift-lights-lyrics')
+        response = {'response': {'hits': [{'type': 'song', 'result': hit}]}}
+        with patch.dict(os.environ, MUSIXMATCH_API_KEY='test', GENIUS_ACCESS_TOKEN='demo'), patch(
+                'lyrics.request', side_effect=[lyrics.requests.Timeout(), {}, response]) as get:
+            self.assertEqual(self.lookup()['geniusURL'], hit['url'])
+            self.assertEqual(get.call_args.args[0], 'https://api.genius.com/search')
+        hit['url'] = 'https://example.org/song'
+        with patch.dict(os.environ, GENIUS_ACCESS_TOKEN='demo'), patch('lyrics.request', return_value=response):
+            self.assertFalse(self.lookup()['matched'])
+
+    def test_preserve_offline_cache(self):
+        import hashlib
+        path = self.root / 'lyrics' / (hashlib.sha256(b'abc').hexdigest() + '.synced.json')
+        with patch('lyrics.request', side_effect=AssertionError('unexpected network')):
             self.assertIsNone(self.lookup(cacheOnly=True))
-            self.assertEqual(self.lookup(), self.plain)
+            lyrics.atomic_write(path, dict(instrumental=False, syncedLyrics='[00:02.03]First'))
+            self.assertEqual(self.lookup()['provider'], 'Offline')
+            self.assertEqual(self.lookup(cacheOnly=True)['syncedLyrics'], '[00:02.03]First')
 
-    def test_invalid_or_oversize_responses_never_populate_cache(self):
-        too_large = response()
-        too_large.iter_content.return_value = [b'x' * 32768] * (lyrics.MAX_RESPONSE // 32768 + 1)
-        big_lyrics = response(record={**self.plain, 'plainLyrics': 'a' * lyrics.MAX_BRIDGE_BYTES})
-        for reply in (response(record={'message': 'invalid'}), too_large, big_lyrics):
-            with patch('lyrics.requests.get', return_value=reply), self.assertRaises(ValueError):
-                self.lookup()
-            self.assertIsNone(self.lookup(cacheOnly=True))
-
-    def test_slow_response_can_retry(self):
-        with patch('lyrics.requests.get', return_value=response(record=self.plain)), \
-             patch('lyrics.time.monotonic', side_effect=[100, 121]), self.assertRaises(ValueError):
-            self.lookup()
-        self.assertIsNone(self.lookup(cacheOnly=True))
-
-    def test_retry_after_survives_subsequent_requests(self):
-        busy = response(429)
-        busy.headers = {'Retry-After': '20'}
-        with patch('lyrics.requests.get', return_value=busy) as get, patch('lyrics.time.time', return_value=100):
-            with self.assertRaises(ValueError):
-                self.lookup()
-            with self.assertRaises(ValueError):
-                self.lookup(key='another recording')
-            self.assertEqual(get.call_count, 1)
-        with patch('lyrics.requests.get', return_value=response(404)), patch('lyrics.time.time', return_value=121):
-            self.assertIsNone(self.lookup())
-
-    def test_storage_failure_does_not_hide_fetched_lyrics(self):
-        self.directory.write_text('not a directory')
-        with patch('lyrics.requests.get', return_value=response(record=self.plain)):
-            self.assertEqual(self.lookup(), {**self.plain, 'storageFailed': True})
-            self.assertIsNone(self.lookup(cacheOnly=True))
-
-    def test_concurrent_writes_leave_one_readable_record(self):
-        with patch('lyrics.fetch', side_effect=lambda *_: (dict(self.plain), True)):
-            with ThreadPoolExecutor(max_workers=4) as workers:
-                self.assertEqual(list(workers.map(lambda _: self.lookup(), range(12))), [self.plain] * 12)
-        self.assertEqual(self.lookup(cacheOnly=True), self.plain)
-        self.assertEqual(len(list(self.directory.iterdir())), 1)
-
-    def test_prefers_timed_copy_of_the_same_recording(self):
-        timed = {**self.plain, 'syncedLyrics': '[00:03.00] First line'}
-        candidate = {**timed, 'trackName': 'Song', 'artistName': 'АРТИСТ', 'albumName': 'Album', 'duration': 201}
-        false_matches = [
-            {**candidate, 'artistName': 'Another singer'},
-            {**candidate, 'trackName': 'Another track', 'albumName': 'Song'},
-            {**candidate, 'trackName': 'Song (Remix)'},
-            {**candidate, 'duration': 213},
-            {**candidate, 'plainLyrics': 'Unrelated words from a different recording'},
-            {**candidate, 'syncedLyrics': '[00:01.00]\n[00:12.00]'},
-        ]
-        self.assertIsNone(lyrics.select_record(false_matches, {
-            'track_name': 'Song', 'artist_name': 'Артист', 'duration': 201, 'album_name': 'Album',
-        }, self.plain, {}))
-        with patch('lyrics.requests.get', side_effect=[response(record=self.plain), response(record=false_matches + [candidate])]) as get:
-            self.assertEqual(self.lookup(), timed)
-            self.assertEqual(get.call_args.args[0], lyrics.SEARCH_ENDPOINT)
-            self.assertEqual(get.call_args.kwargs['params'], {'track_name': 'Song', 'artist_name': 'Артист'})
-        with patch('lyrics.requests.get', side_effect=AssertionError('cached timed result contacted provider')):
-            self.assertEqual(self.lookup(), timed)
-
-    def test_feature_credit_can_move_between_title_and_artist(self):
-        timed = {**self.plain, 'syncedLyrics': '[00:03.00] First line'}
-        candidate = {**timed, 'trackName': 'Song (feat. Guest)', 'artistName': 'Артист', 'duration': 202, 'albumName': 'Album'}
-        with patch('lyrics.requests.get', side_effect=[response(404), response(record=[candidate])]):
-            self.assertEqual(self.lookup(artist='Артист, Guest'), timed)
-        with patch('lyrics.requests.get', side_effect=[response(404), response(record=[candidate])]):
-            self.assertIsNone(self.lookup(artist='Артист, Different guest', key='different'))
-
-    def test_plain_search_fallback_and_bracketed_synchronized_words(self):
-        candidate = {**self.plain, 'trackName': 'Song', 'artistName': 'Артист', 'duration': 201, 'albumName': 'Album'}
-        with patch('lyrics.requests.get', side_effect=[response(404), response(record=[candidate])]):
-            self.assertEqual(self.lookup(), self.plain)
-        self.assertFalse(lyrics.has_timing('[ar:Name]\n[00:01.20][00:03.50] \n[00:20.10]<00:21.10>'))
-        self.assertTrue(lyrics.has_timing('[00:01.20][00:03.50] [Intro]'))
-
-    def test_upgrades_old_plain_without_blocking_offline_and_rechecks_periodically(self):
-        self.directory.mkdir()
-        key = hashlib.sha256(self.args['key'].encode()).hexdigest()
-        legacy = self.directory / (key + '.json')
-        legacy.write_text(json.dumps(self.plain))
-        with patch('lyrics.requests.get', side_effect=AssertionError('cached words must display immediately')):
-            self.assertEqual(self.lookup(cacheOnly=True), self.plain)
-            self.assertEqual(self.lookup(), {**self.plain, 'refreshSync': True})
-        with patch('lyrics.requests.get', side_effect=lyrics.requests.ConnectionError()), patch('lyrics.time.time', return_value=100):
-            self.assertEqual(self.lookup(refreshSync=True), self.plain)
-        with patch('lyrics.time.time', return_value=101):
-            self.assertEqual(self.lookup(), self.plain)
-        timed = {**self.plain, 'syncedLyrics': '[00:03.00] First line'}
-        candidate = {**timed, 'trackName': 'Song', 'artistName': 'Артист', 'duration': 202, 'albumName': 'Album'}
-        with patch('lyrics.requests.get', side_effect=[response(record=[])]), patch('lyrics.time.time', return_value=100 + lyrics.RETRY_RECHECK):
-            self.assertEqual(self.lookup(refreshSync=True), self.plain)
-        with patch('lyrics.time.time', return_value=101 + lyrics.RETRY_RECHECK):
-            self.assertEqual(self.lookup(), self.plain)
-        with patch('lyrics.requests.get', return_value=response(record=[candidate])) as get, patch('lyrics.time.time', return_value=101 + lyrics.SYNC_RECHECK + lyrics.RETRY_RECHECK):
-            self.assertEqual(self.lookup(), {**self.plain, 'refreshSync': True})
-            self.assertEqual(self.lookup(refreshSync=True), timed)
-            get.assert_called_once()
-        # A late plain writer finishing after this upgrade cannot replace it.
-        legacy.write_text(json.dumps(self.plain))
-        with patch('lyrics.requests.get', side_effect=AssertionError('upgraded copy should work offline')):
-            self.assertEqual(self.lookup(cacheOnly=True), timed)
+    def test_playback_session_shared_with_offline_worker(self):
+        with patch('monochrome.time.time', return_value=100), patch('monochrome.requests.post') as post:
+            post.return_value.json.return_value = {'session': 'a+b', 'expires': 900}
+            backend.dispatch('playback_session', {'token': 'challenge'})
+            self.assertEqual(post.call_args.args[0], 'https://apiv2.monochrome.st/session')
+            track = '159277913216937984'
+            source = backend.dispatch('resolve', {'id': track, 'source': 'monochrome'})
+            self.assertEqual(source['url'], monochrome.stream_url(track))
+            self.assertTrue(source['url'].endswith('/' + track + '?s=a%2Bb'))
+        self.assertIsNone(monochrome.playback_session())
 
 
 if __name__ == '__main__':

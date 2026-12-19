@@ -228,6 +228,8 @@ def dispatch(operation, args):
     query = str(args.get("query") or "").strip()[:300]
     ident = str(args.get("id") or args.get("seed") or "")
     force = bool(args.get("force"))
+    if operation == 'playback_session':
+        return monochrome.playback_session(args.get('token'))
     if operation == 'lyrics':
         import lyrics
         return lyrics.lookup(args)
@@ -328,7 +330,7 @@ def dispatch(operation, args):
                 raise ValueError("Invalid video identifier")
             return cached("video-stream", ident, lambda: resolve(ident), 600, force)
         ident = monochrome.identifier(ident, "track")
-        return {"url": monochrome.BASE + "/track/" + ident, "format": "flac", "duration": recording.get("duration") or 0}
+        return {"url": monochrome.stream_url(ident), "format": "flac", "duration": recording.get("duration") or 0}
     if operation == "home":
         return personalized_home(args, force)
     raise ValueError("Unknown music operation")

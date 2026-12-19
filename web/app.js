@@ -4,6 +4,10 @@ import { nativeRuntime as native, musicRequest, parseSpotifyFile, spotifyJobRequ
 import { spotifyJobClient } from "./spotify-job.js";
 import { iconNames, appIconPath, restoreAppIcon, selectAppIcon, iconSyncEnabled, setIconSync, syncIconWithTheme } from './app-icon.js';
 import { BrowserPlayer, LinuxPlayer, inPreloadWindow, isStreamingAudio } from "./player.js";
+import { watchWaveform } from './waveform.js';
+import { palette } from './palette.js';
+import { equalizer } from './equalizer.js';
+import { catalogSource, ensurePlaybackSession } from './playback-session.js';
 import { WindowsCatalogPlayer } from './windows-catalog-player.js';
 import { createLyricsLoader, createLyricsSession } from './lyrics.js';
 import { createLyricsView } from './lyrics-view.js';
@@ -30,6 +34,14 @@ const audioElement = $("#audio");
 const audio = linuxPlayback ? new LinuxPlayer(native) : platform === 'windows'
   ? new WindowsCatalogPlayer(audioElement, () => current?.recordingId)
   : nativeAudio ? audioElement : new BrowserPlayer(audioElement);
+const colors = palette(desktop);
+const eq = equalizer(async bands => {
+  try {
+    if (nativeAudio) nativeAudio.command('equalizer', JSON.stringify(bands));
+    else await audio.setEqualizer(bands);
+  } catch { toast(tr('Equalizer unavailable on this output.')); }
+});
+if (!nativeAudio && eq.values) audio.setEqualizer(eq.values);
 const view = $("#view");
 const dialog = $("#dialog");
 const lyricsView = createLyricsView({ dialog, openDialog, closeDialog, seekPlayback });
@@ -63,6 +75,9 @@ let importing = false;
 let pendingTrack;
 let lastNativeError = "";
 let lastNativeTrack = "";
+let nativeLevel = 0;
+let nativeUpcoming = -1;
+let eqError = false;
 let seeking = false;
 const tracks = new Map();
 const catalogCache = new Map();
@@ -246,7 +261,7 @@ function playlist() { return library.playlists.find((p) => `playlist:${p.id}` ==
 function art(track, lazy = true) {
   const release = track?.id?.startsWith('mono:album:');
   if (release) track = albums.get(track.id) || track;
-  const content = track?.artwork ? `<img class="cover" data-cover src="${h(track.artwork)}" alt="" ${lazy ? 'loading="lazy"' : ""}>` : coverCollage(track);
+  const content = track?.artwork ? `<img class="cover" decoding="async" data-cover src="${h(track.artwork)}" alt="" ${lazy ? 'loading="lazy"' : ""}>` : coverCollage(track);
   return release ? `<span class="album-cover" data-cover-album="${h(track.id)}">${content}</span>` : content;
 }
 
@@ -260,7 +275,7 @@ function trackCard(track) {
 
 function trackRows(list, albumId = "", playlistPositions = null, trackPositions = null) {
   if (!list.length) return "";
-  const windowed = trackWindows && list.length > 80;
+  const windowed = trackWindows && list.length > (nativeAudio ? 36 : 80);
   const row = index => {
     const original = list[index];
     const position = trackPositions?.[index] ?? index;
@@ -659,7 +674,15 @@ function navigationSnapshot() {
   return { page, sort, query, searchCategory, searchSource, artistReleaseTab, artistSongLimit, releaseFilter, releaseLimit, scroll: window.scrollY };
 }
 
+function transitionPage(back) {
+  if (!view.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  view.getAnimations().forEach(animation => animation.cancel());
+  view.animate([{ opacity: .35, transform: 'translateX(' + (back ? -14 : 14) + 'px)' },
+    { opacity: 1, transform: 'none' }], { duration: mobileApp ? 195 : 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+}
+
 function navigate(next, remember = true) {
+  if (next !== page) transitionPage(false);
   if (remember && next !== page) navigationHistory.push(navigationSnapshot());
   ++requestId;
   clearTimeout(searchTimer);
@@ -684,6 +707,7 @@ function goBack() {
   if (!previous) return;
   ++requestId;
   clearTimeout(searchTimer);
+  transitionPage(true);
   page = previous.page;
   sort = previous.sort;
   query = previous.query;
@@ -747,9 +771,32 @@ function updatePlayer() {
   renderQueue();
 }
 
+function updateStage() {
+  if (!lyricsView.isOpen()) return;
+  const like = $('.stage-like');
+  like.classList.toggle('liked', isLiked(current?.id));
+  like.setAttribute('aria-pressed', isLiked(current?.id));
+  like.setAttribute('aria-label', $('#now-like').getAttribute('aria-label'));
+  for (const action of ['shuffle','repeat']) {
+    const control = dialog.querySelector('[data-action="' + action + '"]');
+    control.setAttribute('aria-pressed', $('#' + action).getAttribute('aria-pressed'));
+    control.setAttribute('aria-label', $('#' + action).getAttribute('aria-label'));
+    control.classList.toggle('single', action === 'repeat' && repeat === 'one');
+  }
+  const i = nativeAudio && nativeUpcoming >= 0 ? nativeUpcoming :
+    nextQueueIndex(queue, queueIndex, shuffle && shuffleOrder, { direction: 1, repeat, ended: false });
+  const upcoming = queue[i];
+  $('.stage-next div').innerHTML = upcoming ?
+    `<span class="thumb art-placeholder">${art(upcoming)}</span><b>${h(upcoming.title)}</b><small>${h(upcoming.artist)}</small>`
+    : `<b>${tr('View queue')}</b>`;
+  $('.stage-next').dataset.index = i;
+  watchWaveform(dialog, audio, nativeAudio, () => playing, () => nativeLevel);
+}
+
 function showTrackLyrics() {
   if (!current) return;
   const opened = lyricsSession.open(current);
+  updateStage();
   lyricsView.playback(playing, loading);
   lyricsView.progress(lyricsSession.position, current.duration || 0);
   return opened;
@@ -763,9 +810,10 @@ function updateProgress(position = audio.currentTime, duration = audio.duration)
     $("#seek").value = length ? Math.min(1000, position / length * 1000) : 0;
     setRange($("#seek"));
   }
-  $("#elapsed").textContent = formatTime(position);
-  $("#duration").textContent = formatTime(length);
-  if (length && "mediaSession" in navigator && navigator.mediaSession.setPositionState) {
+  const elapsed = formatTime(position), total = formatTime(length);
+  if ($('#elapsed').textContent !== elapsed) $('#elapsed').textContent = elapsed;
+  if ($('#duration').textContent !== total) $('#duration').textContent = total;
+  if (!nativeAudio && length && "mediaSession" in navigator && navigator.mediaSession.setPositionState) {
     try { navigator.mediaSession.setPositionState({ duration: length, playbackRate: 1, position: Math.min(length, Math.max(0, position)) }); } catch {}
   }
 }
@@ -809,7 +857,7 @@ function recordRecent(track, playedAt) {
   remember(track);
   markPlaylistPlayed(track.playlistId, playedAt);
   library.recent = [track.id, ...library.recent.filter((id) => id !== track.id)].slice(0, 20);
-  saveLibrary().catch(() => {});
+  saveLibrary({ cloud: false }).catch(() => {});
   if (page === "discover") {
     clearTimeout(recentTimer);
     recentTimer = setTimeout(() => { if (page === "discover") loadCatalog(); }, 1800);
@@ -825,7 +873,7 @@ async function resolvePlaybackSource(track, force = false, offlineOnly = false) 
     return { url: objectURL, objectURL };
   }
   if (['monochrome', 'youtube'].includes(track.source)) {
-    const result = await resolveCatalogAudio(track, deviceStorage ? native : null, musicRequest, force, offlineOnly);
+    const result = await resolveCatalogAudio(track, deviceStorage ? native : null, catalogSource, force, offlineOnly);
     if (!result) return null;
     return { url: result.offline && !linuxPlayback ? native.convertFileSrc(result.url) : result.url, duration: result.duration };
   }
@@ -879,7 +927,15 @@ async function playAt(index, list = queue, force = false, playlistId = null) {
   updatePlayer();
   updateProgress(0, current.duration);
   if (nativeAudio) {
-    nativeAudio.loadQueue(JSON.stringify({ tracks: androidQueue(), index, session: queueSession, language: appLanguage(), shuffle, repeat, volume: audio.muted ? 0 : Number($("#volume").value) / 100 }));
+    if (current.source === 'monochrome' && !library.downloads[current.id]?.nativePath) {
+      try { await ensurePlaybackSession(force); }
+      catch (error) {
+        if (ticket === playTicket) { loading = false; updatePlayIcons(); toast(String(error.message || error)); }
+        return;
+      }
+      if (ticket !== playTicket) return;
+    }
+    nativeAudio.loadQueue(JSON.stringify({ bands: eq.values, tracks: androidQueue(), index, session: queueSession, language: appLanguage(), shuffle, repeat, volume: audio.muted ? 0 : Number($("#volume").value) / 100 }));
     return;
   }
   try {
@@ -928,11 +984,12 @@ async function togglePlayback() {
   if (!current) return;
   if (nativeAudio) {
     const state = JSON.parse(nativeAudio.state());
-    if (state.index < 0) await playAt(queueIndex);
+    if (state.index < 0 || state.session !== queueSession || state.error) await playAt(queueIndex, queue, !!state.error);
     else nativeAudio.command("toggle", "");
     return;
   }
   if (loading) { ++playTicket; loading = false; audio.pause(); updatePlayIcons(); return; }
+  if (current.source === 'monochrome' && (audio.entry !== current.queueKey || !audio.src)) { await playAt(queueIndex); return; }
   if (audio instanceof BrowserPlayer && audio.error) { await playAt(queueIndex, queue, true); return; }
   if (audio.paused) {
     if (linuxPlayback && audio.entry !== current.queueKey) { await playAt(queueIndex); return; }
@@ -998,6 +1055,7 @@ function primeNextTrack() {
 }
 
 function renderQueue() {
+  updateStage();
   if (native && $("#queue-panel").classList.contains("hidden")) {
     $("#queue-content").replaceChildren();
     return;
@@ -1049,13 +1107,21 @@ async function likeTrack(id, track = getTrack(id)) {
   const liked = isLiked(id);
   remember(track);
   library.liked = liked ? library.liked.filter((item) => item !== id) : [id, ...library.liked];
-  try { await saveLibrary(); toast(liked ? tr("Removed from liked songs") : tr("A good one. Added to liked songs.")); } catch {}
   render();
   updatePlayer();
+  try { await saveLibrary(); toast(liked ? tr("Removed from liked songs") : tr("A good one. Added to liked songs.")); } catch {}
 }
 
-function closeDialog() { dialog.dataset.kind = ""; dialog.close(); }
-function openDialog(content, kind = "") { dialog.dataset.kind = kind; dialog.innerHTML = content; if (!dialog.open) dialog.showModal(); }
+function closeDialog() { dialog.removeAttribute('style'); dialog.dataset.kind = ""; dialog.close(); }
+function openDialog(content, kind = "") {
+  dialog.removeAttribute('style');
+  dialog.classList.remove('reading');
+  dialog.dataset.kind = kind;
+  dialog.innerHTML = content;
+  if (!dialog.open) dialog.showModal();
+  if (kind === 'audio') eq.mount($('#eq'));
+  dialog.scrollTop = 0;
+}
 function dialogTop(title) { return `<div class="dialog-top"><h2 id="dialog-title">${h(title)}</h2><button class="icon-btn" data-action="close-dialog" aria-label="${h(tr("Close dialog"))}">${icon("close")}</button></div>`; }
 
 function importSourceDialog(targetPlaylistId) {
@@ -1113,6 +1179,7 @@ function appearanceDialog() {
       </span>
     </label>`).join('');
   openDialog(`${settingsHeader('appearance')}
+    <div id="palette"></div>
     <h3 class="appearance-heading" id="theme-heading">${h(tr('Theme'))}</h3>
     <div class="theme-choices" role="radiogroup" aria-labelledby="theme-heading">${choices}</div>
     ${platform === 'ios' ? '' : `<h3 class="appearance-heading icon-heading" id="app-icon-heading">${h(tr('App icon'))}</h3>
@@ -1123,6 +1190,7 @@ function appearanceDialog() {
     </label>
     <div class="app-icon-choices" id="app-icon-choices" role="radiogroup" aria-labelledby="app-icon-heading" ${sync ? 'hidden' : ''}>${icons}</div>
     <p class="app-icon-error" role="alert"></p>`}`, 'appearance');
+  colors.mount($('#palette'));
 }
 
 function languageDialog() {
@@ -1418,7 +1486,7 @@ function showDownloadStatus() {
     </div>${errors.length ? `<div class="import-errors"><h3>${h(tr("Couldn’t download"))}</h3>${errors.map(item => `<p><strong>${h(item.track.title)}</strong><br>${h(tr(item.error || "Try again"))}</p>`).join('')}</div>` : ''}`, 'downloads');
 }
 
-async function queueDownloads(list) {
+async function queueDownloads(list, force = false) {
   if (!downloadJob || !storageReady) { toast(tr("Downloads are available in the installed app.")); return; }
   const additions = new Map();
   for (const track of list) {
@@ -1434,6 +1502,9 @@ async function queueDownloads(list) {
     return;
   }
   try {
+    if ([...additions.values()].some(t => t.source === 'monochrome')) {
+      await ensurePlaybackSession(force);
+    }
     await saveLibrary();
     await downloadJob.command('start', { language: appLanguage(),
       tracks: [...additions.values()].map(track => ({ id: track.remoteId, source: track.source })) });
@@ -1446,9 +1517,32 @@ async function queueDownloads(list) {
   render();
 }
 
+async function lyricsSettings(returnToSong) {
+  const keys = await musicRequest('lyrics', { keyStatus: true });
+  const fields = [['musixmatch', 'Musixmatch API key'], ['genius', 'Genius access token']];
+  openDialog(`${dialogTop(tr('Lyrics settings'))}
+    <p class="dialog-description">${tr('Keys stay on this device. Genius opens the song page when Musixmatch has no lyrics.')}</p>
+    <form id="provider-keys">${fields.map(([name, label]) => `<label class="dialog-field">${tr(label)}
+      <input class="dialog-input" name="${name}" type="password" maxlength="512" autocomplete="off" placeholder="${tr(keys[name] ? 'Saved' : 'Not connected')}"></label>`).join('')}
+      <div class="dialog-buttons"><button class="secondary-btn" type="submit" value="clear">${tr('Clear keys')}</button>
+      <button class="primary-btn" type="submit">${tr('Save')}</button></div></form>`, 'providers');
+  $('#provider-keys').onsubmit = async event => {
+    event.preventDefault();
+    const args = { saveKeys: true };
+    for (const [name] of fields) {
+      const key = event.target.elements[name].value.trim();
+      if (event.submitter?.value === 'clear') args[name] = '';
+      else if (key) args[name] = key;
+    }
+    try { await musicRequest('lyrics', args); }
+    catch { toast(tr('Could not save credentials.')); return; }
+    if (returnToSong && current) actions.lyrics(); else showAudioOutput();
+  };
+}
+
 function showAudioOutput() {
   const autoplaySetting = `<button class="autoplay-switch" data-action="autoplay" aria-pressed="${autoplay}"><span>${h(tr("Autoplay artist mix"))}</span><span>${h(tr(autoplay ? "On" : "Off"))}</span></button>`;
-  const header = `${settingsHeader('playback')}${autoplaySetting}<h3 class="appearance-heading">${h(tr("Sound output"))}</h3>`;
+  const header = `${settingsHeader('playback')}<div id="eq"></div>${autoplaySetting}<button class="menu-item" data-action="lyrics-config">${icon('lyrics')}${tr('Lyrics settings')}${icon('arrow')}</button><h3 class="appearance-heading">${h(tr("Sound output"))}</h3>`;
   if (!linuxPlayback) { openDialog(`${header}<p class="dialog-description">${h(tr("Undertone uses the sound output selected on this device."))}</p>`, 'audio'); return; }
   const output = audio.outputVolume == null ? tr("Play a song to check the output.") : audio.outputMuted || audio.outputVolume === 0 ? tr("Undertone is muted in the system mixer.") : tr('System mixer: {volume}% · Not muted', { volume: Math.round(audio.outputVolume) });
   openDialog(`${header}<div class="sound-summary"><p><strong>${h(tr("System default output"))}</strong><br>${h(tr("Undertone follows your computer’s selected output."))}</p><p>${h(output)}</p><p>${h(tr("Player volume:"))} ${Math.round(audio.volume * 100)}%</p></div><button class="primary-btn" data-action="restore-output" ${!current ? 'disabled' : ''}>${h(tr("Restore Undertone sound"))}</button><p class="dialog-description">${h(tr("This restores this app’s sound without changing the system’s master volume or other apps."))}</p>`, 'audio');
@@ -1858,7 +1952,7 @@ const account = accountSettings({
   onLibraryChange: () => {
     Object.values(library.tracks).forEach(track => tracks.set(track.id, track));
     library.followedArtists.forEach(artist => artists.set(artist.id, artist));
-    render();
+    if (page === 'discover') loadCatalog(); else render();
     updatePlayer();
   }
 });
@@ -1914,9 +2008,12 @@ const actions = {
   "download-collection": () => queueDownloads(collectionTracks()),
   "download-release": async button => queueDownloads((await ensureAlbum(button.dataset.id || pageId())).tracks),
   "download-status": () => showDownloadStatus(),
-  "retry-downloads": () => queueDownloads([...downloadErrors.values()].map(item => item.track)),
+  "retry-downloads": () => queueDownloads([...downloadErrors.values()].map(item => item.track), true),
   "pause-downloads": () => downloadJob.command('pause', { jobId: downloadJob.state.jobId }),
-  "resume-downloads": () => downloadJob.command('resume', { jobId: downloadJob.state.jobId, language: appLanguage() }),
+  "resume-downloads": async () => {
+    if (Object.entries(library.downloads).some(([id, item]) => id.startsWith('monochrome:') && item.pending === 'job')) await ensurePlaybackSession();
+    return downloadJob.command('resume', { jobId: downloadJob.state.jobId, language: appLanguage() });
+  },
   "open-downloads": () => { closeDialog(); navigate("downloads"); },
   "remove-download": async button => { const track = getTrack(button.dataset.id || pendingTrack); if (!track) return; await native.invoke("remove_download", { id: track.remoteId, source: track.source }); delete library.downloads[track.id]; await saveLibrary(); closeDialog(); render(); toast(tr("Downloaded copy removed. The song stays in your library.")); },
   "import-from-spotify": button => openSpotifyImport(button.dataset.id || null),
@@ -1980,10 +2077,28 @@ const actions = {
   repeat: () => { repeat = { off: "all", all: "one", one: "off" }[repeat]; updateModes(); if (nativeAudio) nativeAudio.command("repeat", repeat); else primeNextTrack(); },
   mute: () => { audio.muted = !audio.muted; updateVolume(); if (nativeAudio) nativeAudio.command("volume", String(audio.muted ? 0 : audio.volume)); },
   queue: () => { const open = $("#queue-panel").classList.toggle("hidden") === false; $("#queue-toggle").classList.toggle("on", open); $("#queue-toggle").setAttribute("aria-expanded", open); renderQueue(); },
-  lyrics: () => showTrackLyrics(),
+  lyrics: () => {
+    if (!current) return;
+    showTrackLyrics();
+    dialog.classList.add('reading');
+    $('.reader-toggle span').textContent = tr('Now playing');
+  },
+  genius: button => native ? native.invoke('genius_page', { url: button.dataset.url }) : window.open(button.dataset.url, '_blank', 'noopener'),
+  'lyrics-config': () => lyricsSettings(lyricsView.isOpen()),
   'lyrics-retry': () => showTrackLyrics(),
   "queue-play": (button) => playAt(Number(button.dataset.index)),
-  expand: () => { if (window.innerWidth <= 650) document.body.classList.toggle("player-expanded"); else actions.queue(); },
+  expand: () => { if (current) showTrackLyrics(); else actions.queue(); },
+  'reader-toggle': () => {
+    const reading = dialog.classList.toggle('reading');
+    $('.reader-toggle span').textContent = tr(reading ? 'Now playing' : 'Lyrics');
+  },
+  'stage-next': button => {
+    const i = Number(button.dataset.index);
+    if (queue[i]) return playAt(i);
+    closeDialog();
+    if ($('#queue-panel').classList.contains('hidden')) actions.queue();
+  },
+  'enable-meter': () => window.UndertoneDevice?.enableVisualizer(),
   like: (button) => likeTrack(button.dataset.id),
   "like-current": () => current && likeTrack(current.id, current),
   "track-menu": (button) => trackMenu(button.dataset.id, Number(button.closest(".track-row")?.dataset.playlistIndex)),
@@ -2027,6 +2142,7 @@ function updateModes() {
   $("#repeat").setAttribute("aria-pressed", repeat !== "off");
   $("#repeat").setAttribute("aria-label", tr(repeat === 'one' ? 'Repeat one' : repeat === 'all' ? 'Repeat all' : 'Repeat off'));
   $(".repeat-one").classList.toggle("hidden", repeat !== "one");
+  updateStage();
 }
 
 function updateVolume() {
@@ -2110,6 +2226,8 @@ document.addEventListener("change", (event) => {
   let iconChange;
   if (event.target.name === 'theme' && event.target.checked) {
     window.undertoneAppearance.select(event.target.value);
+    colors.reset();
+    colors.mount($('#palette'));
     iconChange = syncIconWithTheme();
   } else if (event.target.name === 'sync-app-icon') {
     iconChange = setIconSync(event.target.checked);
@@ -2244,10 +2362,19 @@ if ("mediaSession" in navigator && !nativeAudio) {
 }
 
 if (nativeAudio) {
+  let lastSnapshot;
   setInterval(() => {
+    if (document.hidden || !queue.length) return;
     try {
-      const state = JSON.parse(nativeAudio.state());
+      const snapshot = nativeAudio.state();
+      if (snapshot === lastSnapshot) return;
+      lastSnapshot = snapshot;
+      const state = JSON.parse(snapshot);
       if (state.session && state.session !== queueSession) return;
+      if (state.eqError && !eqError) toast(tr('Equalizer unavailable on this output.'));
+      eqError = state.eqError;
+      nativeLevel = state.wave?.length ? state.wave : state.level ?? 0;
+      if (state.upcoming !== nativeUpcoming) { nativeUpcoming = state.upcoming; updateStage(); }
       if (state.error && state.error !== lastNativeError) { lastNativeError = state.error; toast(state.error, 6500); }
       if (!state.error) lastNativeError = "";
       const index = state.key && queue[state.index]?.queueKey !== state.key

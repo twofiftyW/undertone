@@ -62,7 +62,7 @@ def download(ident, source='monochrome'):
     if source == 'monochrome':
         ident = monochrome.identifier(ident, 'track')
         filename = ident + '.flac'
-        url = monochrome.BASE + '/track/' + ident
+        url = monochrome.stream_url(ident)
     elif source == 'youtube' and re.fullmatch(r'[A-Za-z0-9_-]{11}', ident):
         filename = None
         url = None
@@ -102,6 +102,8 @@ def download(ident, source='monochrome'):
                 start = written
                 try:
                     with session.get(url, headers=headers, stream=True, timeout=(6, 30)) as response:
+                        if source == 'monochrome' and response.status_code == 401:
+                            raise ValueError('Monochrome verification expired. Retry downloads to verify again.')
                         if response.status_code in {401, 403, 429}:
                             raise ValueError('This recording is not currently available to download. Please retry later.')
                         response.raise_for_status()

@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { accountSettings, libraryRevision } from '../web/accounts.js';
+import { emptyLibrary } from '../web/core.js';
+import { toHex, hsv } from '../web/palette.js';
+import { curve, presets } from '../web/equalizer.js';
+import { coverColors } from '../web/cover-palette.js';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+test('color picker, cover pair and EQ extremes', () => {
+  for (const hex of ['#ff11ff','#991113','#000000','#aeaeae','#57edbc']) assert.equal(toHex(hsv(hex)),hex);
+  const [a,,,b] = coverColors([222,0,0,255,1,1,245,255]);
+  assert.deepEqual(new Set([a,b]),new Set([0,240]));
+  for (const values of Object.values(presets)) assert.equal(values.length,5);
+  assert.match(curve([12,0,0,0,-12]), /^M0 0 .*100 H100$/);
+});
+
+test('two devices sync on launch, edits and resume with edge-compressed ETags', async t => {
+  assert.throws(() => libraryRevision('W/"unrelated"'));
+  let revision = '"0"', body = '', writes = 0;
+  const user = { id: '1', login: 'test' };
+  const globals = ['window','document','localStorage','fetch','setInterval'];
+  const original = globals.map(name => Object.getOwnPropertyDescriptor(globalThis,name));
+  t.after(() => globals.forEach((name,i) => {
+    if (original[i]) Object.defineProperty(globalThis,name,original[i]);
+    else delete globalThis[name];
+  }));
+  globalThis.setInterval = () => {};
+  globalThis.window = new EventTarget();
+  globalThis.document = new EventTarget();
+  globalThis.localStorage = { getItem: () => JSON.stringify({
+    origin: 'https://undertone-accounts.skyblock-native-250w.workers.dev', token: 'a'.repeat(64), user
+  }) };
+  globalThis.fetch = async (url, opts) => {
+    if (url.endsWith('session')) return Response.json(user);
+    if (opts.method === 'PUT') {
+      if (opts.headers.get('If-Match') !== revision) return new Response(null,{status:412});
+      body = opts.body;
+      revision = '"' + crypto.randomUUID() + '"';
+      writes++;
+      return new Response(null,{status:204,headers:{ETag:revision}});
+    }
+    if (opts.headers.get('If-None-Match') === revision) return new Response(null,{status:304});
+    return new Response(body,{headers:{ETag:'W/'+revision}});
+  };
+  async function waitFor(fn) {
+    for(let i=0;i<100 && !fn();i++) await sleep(20);
+    assert.ok(fn());
+  }
+  async function device(library, platform) {
+    const client = accountSettings({ dialog:{open:false}, readLibrary:()=>library, platform,
+      onLibraryChange(){}, persist:async()=>{} });
+    await client.start();
+    return client;
+  }
+  const pc = emptyLibrary(), phone = emptyLibrary();
+  pc.downloads.x = { nativePath: '/private/song.flac' };
+  pc.liked = ['x'];
+  pc.tracks.x = {id:'x', title:'X', artist:'A', source:'monochrome'};
+  const desktop = await device(pc,'linux');
+  await waitFor(()=>writes === 1);
+  const mobile = await device(phone,'android');
+  await waitFor(()=>phone.liked.includes('x'));
+  assert.deepEqual(phone.downloads,{});
+  phone.playlists.push({ id:'mix',name:'Morning',trackIds:['x'] });
+  mobile.changed();
+  await waitFor(()=>writes === 2);
+  window.dispatchEvent(new Event('focus'));
+  await waitFor(()=>pc.playlists.length === 1);
+  pc.liked = [];
+  desktop.changed();
+  await waitFor(()=>writes === 3);
+  window.dispatchEvent(new Event('undertone-resume'));
+  await waitFor(()=>!phone.liked.length);
+  assert.equal(pc.downloads.x.nativePath,'/private/song.flac');
+  assert.equal(phone.playlists[0].name, 'Morning');
+});

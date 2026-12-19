@@ -1,6 +1,6 @@
 # Undertone
 
-A personal music player for Linux, Windows, Android, and iOS. **Undertone 0.1.2-beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64, and iOS 16+.
+A personal music player for Linux, Windows, and Android. **Undertone 0.1.3-beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64.
 
 Songs, artists, albums, and release tracks use Monochrome. When Monochrome has no song match, search and Spotify matching try YouTube. There is also a separate Music videos search and a “Search YouTube songs too” button. Linux playback uses mpv with its own **Undertone** mixer identity, so another mpv application’s saved mute/volume settings do not silence this app. The app follows your system’s default output. Only one Undertone instance runs in a desktop session.
 
@@ -8,8 +8,7 @@ Songs, artists, albums, and release tracks use Monochrome. When Monochrome has n
 
 - **Linux:** Extract the `linux-x86_64.tar.gz` archive, then run `./install-linux.sh` from its `linux` folder. Open Undertone Alpha from your app launcher. In a source checkout, `./run.sh` opens the packaged Linux build.
 - **Windows:** Extract the entire `windows-x64.zip` archive and run `Undertone.exe` inside the Undertone folder. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is required. Python and the music engine are included.
-- **Android:** Install Undertone 0.1.2-beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
-- **iOS:** The iPhone IPA requires Apple signing and a provisioning profile before it can be installed on a device. The simulator bundle runs on a Mac with Xcode and the matching simulator architecture. The same library UI, catalog engine, and offline downloads run inside the app. iOS can suspend imports and downloads after its background time allowance. Reopen Undertone and resume a paused job in the progress dialog.
+- **Android:** Install Undertone 0.1.3-beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
 
 Large collections keep their full scroll range on all three platforms. The app renders the visible tracks and nearby rows as you scroll.
 
@@ -17,7 +16,7 @@ On Android, the system Back gesture or button closes the keyboard, dialog, queue
 
 Open **Settings → Language → Русский** to switch the interface. The setting is saved on each device.
 
-Open **Settings → Appearance** to choose **Forest green**, **Midnight blue**, **AMOLED black**, or **Graphite gray**. The theme changes immediately and is saved on this device. Forest green is the default. AMOLED black uses pure black for the main background, sidebar, and player.
+Open **Settings → Appearance** to choose **Forest green**, **Midnight blue**, **AMOLED black**, or **Graphite gray**. The theme changes immediately and is saved on this device. Forest green is the default. Choose Primary or Secondary to set a custom color. Selecting a theme resets both accents. Windows and Linux also offer Liquid Glass. AMOLED black uses pure black for the main background, sidebar, and player.
 
 The app icon follows the theme by default. Clear **Sync with theme** under **App icon** to choose a different icon, such as a green icon with Midnight blue. Turning sync back on applies the current theme’s icon immediately. Your manual choice is available again the next time you turn sync off. On Android the icon appears in the app launcher. On Windows it appears on the window and the `Undertone Alpha.lnk` shortcut beside the portable executable. On Linux it appears on the window and in the launcher after installation with `install-linux.sh`.
 
@@ -30,13 +29,13 @@ Use the gear in the top bar. **Appearance**, **Language**, **Playback**, **Accou
 In an accounts-enabled build, open **Settings → Account**. Use an invite code
 the first time you sign in with GitHub. The same account syncs playlists,
 liked songs, and library metadata across devices. Each device saves its own
-offline audio. The owner generates one-use codes from this screen. See the
+offline audio. The app checks for changes on launch, on resume, after edits and periodically while visible. The owner generates one-use codes from this screen. See the
 [account service setup](cloud/accounts/README.md) for deployment and the
 owner's first invite.
 
 ## Updates
 
-Open **Settings → Updates** to check the public GitHub release feed. Linux, Windows, and Android download and install their build after you approve it. Choose **Later** to keep an **Update available** button in the top bar. **Do not show again** hides future prompts and can be turned off under Updates. On Android, allow Undertone to install apps when prompted and confirm in the Android installer if the system asks. iOS opens the release page so you can sign a newer build.
+Open **Settings → Updates** to check the public GitHub release feed. Linux, Windows, and Android download and install their build after you approve it. Choose **Later** to keep an **Update available** button in the top bar. **Do not show again** hides future prompts and can be turned off under Updates. On Android, allow Undertone to install apps when prompted and confirm in the Android installer if the system asks.
 
 
 ## Download music for offline playback
@@ -47,7 +46,7 @@ Open **Settings → Updates** to check the public GitHub release feed. Linux, Wi
 - Open **Downloads** in the sidebar for saved songs. Its **Downloads** button shows queue status and failures. You can stop queued work after the current song, or retry failures.
 - **Remove download** removes only the saved copy, leaving the song in your library and playlists.
 
-Playback checks for a complete local copy before resolving an internet stream, including after an app restart. Completed files play directly from the device. Partially downloaded files are never listed as available offline. Transfers use validated byte ranges to continue when the provider closes a connection early; the final filename appears only after all expected bytes have arrived.
+Monochrome can ask you to complete its playback check before streaming or downloading. The short-lived session stays in the device cache. Playback checks for a complete local copy before resolving an internet stream, including after an app restart. Completed files play directly from the device. Partially downloaded files are never listed as available offline. Transfers use validated byte ranges to continue when the provider closes a connection early; the final filename appears only after all expected bytes have arrived.
 
 Downloads cover Monochrome songs and matched YouTube song fallbacks, including Spotify imports. Imported audio files are already local. YouTube sign-in or regional checks can prevent playback/downloads; these errors are shown and never bypassed. Music-video audio is not included in the offline downloader. Each recording is limited to 512 MB, and downloads reserve some free disk space. Artwork and discovery are still online features. PC-to-phone library copying is available below.
 
@@ -100,7 +99,11 @@ The player starts buffering the next stream with about twenty seconds left. **Ne
 
 Choose **Lyrics** in the player to open the full-screen lyrics view. The current line follows playback. Select a line to jump to that part of the song, or scroll to read ahead and choose **Back to current line** to follow along again. Songs with plain lyrics keep their original verses and line breaks.
 
-While this view is open, it follows the queue and looks up each recording on LRCLIB as needed. Lyrics are saved on the device for offline reading. Saved plain lyrics open immediately. When online, the player periodically checks for a timed version of the same recording. Closing the view keeps the music playing.
+Tap the artwork to expand Now playing. The song cover supplies the colors. On phones, use Lyrics to switch between artwork and lyrics. The visualizer reflects live output. Android requires audio permission for the Visualizer effect. Tap to enable it for the player session. Undertone does not record microphone audio.
+
+Open **Settings → Playback** for a five-band equalizer, presets, or a custom curve. Android maps the curve to the hardware bands provided by the device.
+
+**Playback → Lyrics settings** accepts your own Musixmatch API key and optional Genius access token. Keys are saved in a local file in app data, outside library sync. Desktop users can also set `MUSIXMATCH_API_KEY` and `GENIUS_ACCESS_TOKEN`. Existing offline lyrics remain readable. For new songs, Musixmatch provides timed subtitles or plain lyrics where licensed. The Genius API returns a matching song page, which opens in your browser. Without a token you can open a Genius search.
 
 ## Build Linux
 
@@ -144,13 +147,6 @@ To build the Android release, run `python3 scripts/android_setup.py` once. Set `
 
 ## Build Windows
 
-On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.1.2-beta-windows-x64.zip`.
+On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.1.3-beta-windows-x64.zip`.
 
 The expected Android signing certificate SHA-256 is `ea5712d23e62568ceb43333a670275ed50777187fc7c52ce89ad4b8a516b2dfb`. The build helper also reads the original keystore from `.private/android-signing.p12` and the password from `.private/android-signing-password`. Git ignores the `.private` directory. Restrict access to it to the Windows account or Unix user that signs the release. User libraries and downloaded music are stored separately from the app.
-
-
-### iOS build
-
-On a Mac with Xcode and Python 3.14, run `python3 scripts/build_ios.py`. It creates a simulator bundle and an iPhone IPA for Apple signing, using the bundled CPython engine. The GitHub workflow builds both packages and launches the app in an iOS simulator.
-
-The iOS WebView uses a loopback server on the device and keeps the library in the app’s private storage. For phone pairing, iOS may require local network permission. Use the PC’s displayed address if automatic discovery is unavailable.

@@ -27,10 +27,6 @@ export async function resolveCatalogAudio(track, native, request, force = false,
       const file = await native.invoke('offline_file', { id: track.remoteId, source: track.source });
       if (file) return { ...file, url: file.nativePath, offline: true };
     }
-    // Monochrome's stream URL is permanent. Desktop would otherwise launch a Python process to build it.
-    if (!offlineOnly && track.source === 'monochrome') {
-      return { url: `https://tracks.monochrome.st/track/${track.remoteId}`, format: 'flac', duration: track.duration || 0 };
-    }
   }
   if (offlineOnly) return null;
   return request('resolve', { id: track.remoteId, source: track.source, track, force });

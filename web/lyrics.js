@@ -78,6 +78,9 @@ export function createLyricsLoader(fetchLyrics) {
       const request = Promise.resolve().then(() => fetchLyrics({ ...query, key, cacheOnly, refreshSync })).then(record => {
         if (!record) return cacheOnly ? null : { kind: 'missing' };
         const content = lyricContent(record);
+        if (record.geniusURL) Object.assign(content, record);
+        if (record.provider) content.provider = record.provider;
+        if (record.copyright) content.copyright = record.copyright;
         if (record.storageFailed) content.storageFailed = true;
         if (record.refreshSync && content.kind === 'plain') content.refreshSync = true;
         return content;

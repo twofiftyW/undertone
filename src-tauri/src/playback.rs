@@ -133,7 +133,28 @@ impl Player {
                 self.error = Some("The Linux audio player exited. Press Play to retry.".into());
             }
         }
-        json!({"token": self.token, "key": self.key, "serial": self.serial, "position": cursor, "duration": duration.as_f64().unwrap_or(0.0), "paused": paused, "ready": position.is_number(), "buffering": buffering, "ended": ended, "error": self.error, "outputVolume": output_volume, "outputMuted": output_muted})
+        let level = self.property("af-metadata/meter")["lavfi.astats.Overall.RMS_level"]
+            .as_str().and_then(|db| db.parse::<f64>().ok()).filter(|db| db.is_finite())
+            .map(|db| 10_f64.powf(db / 30.)).unwrap_or_default();
+        json!({"level":level, "token": self.token, "key": self.key, "serial": self.serial, "position": cursor, "duration": duration.as_f64().unwrap_or(0.0), "paused": paused, "ready": position.is_number(), "buffering": buffering, "ended": ended, "error": self.error, "outputVolume": output_volume, "outputMuted": output_muted})
+    }
+
+    fn equalizer(&mut self, bands: &Value) -> Result<(), String> {
+        let mut filters = Vec::new();
+        if let Some(values) = bands.as_array() {
+            if values.len() != 5 { return Err("Expected five EQ gains".into()); }
+            let mut peak = 0.0_f64;
+            for (value, hz) in values.iter().zip([60, 230, 910, 3600, 14000]) {
+                let db = value.as_f64().filter(|v| v.is_finite()).ok_or("Invalid EQ gain")?.clamp(-12., 12.);
+                peak = peak.max(db);
+                filters.push(format!("equalizer=f={hz}:t=q:w=1:g={db}"));
+            }
+            filters.insert(0, format!("volume=-{peak}dB"));
+        }
+        let meter = "@meter:lavfi=[astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level]";
+        let chain = if filters.is_empty() { meter.to_owned() } else { format!("lavfi=[{}],{meter}", filters.join(",")) };
+        self.send(json!(["set_property", "af", chain]))?;
+        Ok(())
     }
 
     pub fn handle(&mut self, operation: &str, args: &Value) -> Result<Value, String> {
@@ -148,6 +169,7 @@ impl Player {
             let url = args["url"].as_str().ok_or("Missing audio source")?;
             self.send(json!(["set_property", "volume", args["volume"].as_f64().unwrap_or(0.8).clamp(0.0, 1.0) * 100.0]))?;
             self.send(json!(["set_property", "mute", args["muted"].as_bool().unwrap_or(false)]))?;
+            self.equalizer(&args["bands"])?;
             self.send(json!(["loadfile", url, "replace"]))?;
             self.send(json!(["set_property", "pause", false]))?;
         } else if operation == "state" {
@@ -186,6 +208,7 @@ impl Player {
                     self.send(json!(["seek", seconds, "absolute+exact"]))?;
                     self.paused_seek = paused.then_some(seconds);
                 }
+                "equalizer" => self.equalizer(&args["bands"])?,
                 "volume" => {
                     let volume = args["volume"].as_f64().filter(|n| n.is_finite()).ok_or("Invalid volume")?.clamp(0.0, 1.0);
                     self.send(json!(["set_property", "volume", volume * 100.0]))?;
@@ -222,7 +245,7 @@ fn validate_source(value: &str, audio_directory: &Path) -> Result<(), String> {
     if let Ok(url) = tauri::Url::parse(value) {
         let host = url.host_str().unwrap_or("");
         if url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
-            && (host == "tracks.monochrome.st" || host.ends_with(".googlevideo.com") || host.ends_with(".audius.co")) {
+            && (host == "apiv2.monochrome.st" || host == "tracks.monochrome.st" || host.ends_with(".googlevideo.com") || host.ends_with(".audius.co")) {
             return Ok(());
         }
     }
@@ -308,6 +331,10 @@ mod tests {
         player.handle("volume", &json!({"volume": 0.3, "muted": true})).unwrap();
         assert_eq!(player.property("mute"), true);
         assert_eq!(player.property("volume"), 30.0);
+        player.handle("equalizer", &json!({"bands":[6, 2, -1, 0, 4]})).unwrap();
+        assert_eq!(player.property("af").as_array().unwrap().len(), 2);
+        player.handle("equalizer", &json!({"bands":null})).unwrap();
+        assert_eq!(player.property("af").as_array().unwrap().len(), 1);
         player.handle("pause", &json!({"paused": false})).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         assert!(player.state()["position"].as_f64().unwrap() > 5.0);
