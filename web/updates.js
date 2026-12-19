@@ -8,6 +8,7 @@ const checkInterval = 4 * 60 * 60 * 1000;
 export function appUpdates({ platform, native, dialog, openDialog, closeDialog, dialogTop, settingsHeader, toast, flush }) {
   const badge = document.querySelector('#update-available');
   const invoke = (operation, value) => native.invoke('app_update', { operation, value });
+  const displayVersion = value => value === '0.1.4-beta.1' ? '0.1.4.1 Beta' : value;
   const label = (text, vars) => h(tr(text, vars));
   const errorMessage = error => tr(String(error?.message || error));
   const skipPrompt = () => localStorage.getItem(skipPromptKey) === 'true';
@@ -38,7 +39,7 @@ export function appUpdates({ platform, native, dialog, openDialog, closeDialog, 
 
   function settings(message = '') {
     openDialog(`${settingsHeader()}
-      <p class="dialog-description">${installed.version ? label("Installed version {version}", installed) : ''}</p>
+      <p class="dialog-description">${installed.version ? label("Installed version {version}", { version: displayVersion(installed.version) }) : ''}</p>
       <label class="update-choice"><input type="checkbox" id="update-skip-settings" ${skipPrompt() ? 'checked' : ''}> ${label("Do not show update prompts")}</label>
       <p class="dialog-description" id="update-settings-status" role="status">${h(message)}</p>
       <div class="dialog-buttons"><button class="secondary-btn" data-action="update-check-now">${label("Check for updates")}</button>
@@ -90,7 +91,7 @@ export function appUpdates({ platform, native, dialog, openDialog, closeDialog, 
       document.addEventListener('visibilitychange', () => { if (!document.hidden) { check(); maybePrompt(); } });
       setInterval(() => { if (!document.hidden) check(); }, checkInterval);
     },
-    get version() { return installed.version; },
+    get version() { return displayVersion(installed.version); },
     settings,
     actions: {
       'update-check-now': () => check(true),

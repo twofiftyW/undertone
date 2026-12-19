@@ -10,8 +10,8 @@
   --radius: 14px;
 }
 
-/* The same palette paints the interface and its miniature in the appearance menu. */
-:root, [data-theme-preview="green"] {
+/* Base colors retained for installations with a saved appearance. */
+:root {
   --bg: #111413;
   --sidebar: #0c100e;
   --panel: #191e1a;
@@ -49,7 +49,7 @@
   --artist-shade-mid: #08140e44;
 }
 
-:root[data-theme="blue"], [data-theme-preview="blue"] {
+:root[data-theme="blue"] {
   --bg: #101a2b;
   --sidebar: #0b1321;
   --panel: #19263b;
@@ -87,7 +87,7 @@
   --artist-shade-mid: #08142544;
 }
 
-:root[data-theme="amoled"], [data-theme-preview="amoled"] {
+:root[data-theme="amoled"] {
   --bg: #000000;
   --sidebar: #000000;
   --panel: #0c0c0c;
@@ -126,7 +126,7 @@
   --expanded-player-halo: #000000;
 }
 
-:root[data-theme="gray"], [data-theme-preview="gray"] {
+:root[data-theme="gray"] {
   --bg: #27272a;
   --sidebar: #212124;
   --panel: #323236;
@@ -164,7 +164,7 @@
   --artist-shade-mid: #10101344;
 }
 
-:root, [data-theme-preview] {
+:root {
   --accent: rgb(var(--accent-rgb));
   --accent-tint: rgba(var(--accent-rgb), .09);
   --accent-border: rgba(var(--accent-rgb), .32);

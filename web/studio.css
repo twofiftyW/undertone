@@ -47,16 +47,16 @@ dialog:not([data-kind=lyrics]) { border-radius:22px; border:1px solid #ffffff21;
   box-shadow:inset 0 1px 0 #ffffff45,inset 0 -1px 1px #ffffff18,0 6px 22px #0002;
 }
 @media (prefers-reduced-motion:no-preference) {
-  dialog[open] { animation:surface-in .25s cubic-bezier(.18,.8,.2,1) }
+  dialog[open] { animation:surface-in .32s cubic-bezier(.15,.78,.19,1) }
   .nav-item,.card-art,.track-row,.icon-btn,.stage-cards button,.settings-tabs button { transition:background-color .18s,color .18s,transform .2s,box-shadow .25s }
   .stage-cards button:active,button.icon-btn:active,.nav-item:active { transform:scale(.97) }
   @media (hover:hover) {
     .track-card:hover .card-art,.stage-cards button:hover { transform:translateY(-3px); box-shadow:0 10px 24px #0004 }
   }
 }
-.android-app dialog[open] { animation-duration:.15s }
+.android-app dialog[open] { animation-duration:.23s }
 .android-app .now-text #now-artist { color:var(--secondary); opacity:1 }
-@keyframes surface-in { from { opacity:0; transform:translateY(12px) } }
+@keyframes surface-in { from { opacity:0; transform:translate3d(0,16px,0) scale(.986) } }
 .android-app :is(.mobile-nav,.player,.topbar,dialog,.queue-panel) { backdrop-filter:none; -webkit-backdrop-filter:none }
 .android-app .track-row:not(.swiping) { transform:none }
 .android-app .track-row { contain:layout style }
@@ -239,7 +239,7 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
 
 /* Only the current row paints a moving gradient. Manual reading restores clarity. */
 .lyrics-line {
-  transition: filter .35s ease, transform .38s cubic-bezier(.2,.8,.2,1), color .3s ease;
+  transition: filter .18s ease-out, transform .34s cubic-bezier(.16,.76,.22,1), color .16s ease-out;
   contain:paint;
 }
 .lyrics-scroll:not(.reading-manually) .lyrics-line:not([aria-current]):not(:focus-visible):not(:hover) { filter:blur(1.6px) }
@@ -254,4 +254,18 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
 .lyrics-line[aria-current]:dir(rtl) .lyric-word { background-image:linear-gradient(270deg,#fff var(--sung,0%),#ffffff75 calc(var(--sung,0%) + 8%)) }
 @media (prefers-reduced-motion:reduce) {
   .lyrics-line { filter:none !important; transition:none; transform:none !important }
+}
+
+.lyric-timing { padding:15px; background:var(--surface-inset); border-radius:14px; margin:16px 0; font-size:13px }
+.lyric-timing label,.lyric-timing div { display:flex; align-items:center; justify-content:space-between }
+.lyric-timing output { color:var(--accent); font-variant-numeric:tabular-nums }
+.lyric-timing input[type=range] { width:100%; margin:16px 0 }
+.lyric-timing input[type=range]::-webkit-slider-thumb { width:16px; height:16px; opacity:1; border:2px solid var(--text); background:var(--primary); box-shadow:0 1px 5px #0006 }
+.lyric-timing div { font-size:12px; color:var(--secondary) }
+.lyric-timing button { padding:6px; color:var(--ice) }
+@media (prefers-reduced-motion:no-preference) {
+  .lyrics-line[aria-current] { transition-duration:.09s,.33s,.09s }
+  .reading .lyrics-reader,.picker:not([hidden]),.queue-panel:not(.hidden) { animation:surface-in .3s cubic-bezier(.18,.8,.22,1) }
+  .lyrics-controls button,.color-pair button,.chip,.play-button { transition:transform .28s cubic-bezier(.16,.8,.2,1),background-color .2s ease-out }
+  .lyrics-controls button:active,.color-pair button:active,.chip:active,.play-button:active { transform:scale(.94); transition-duration:.08s }
 }

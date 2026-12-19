@@ -24,8 +24,8 @@ export function palette(desktop) {
   try { stored = JSON.parse(localStorage.getItem('undertone.colors')) || {}; } catch {}
   let colors, glass = desktop && stored.glass === true;
   let saved = Array.isArray(stored.saved) ? stored.saved.filter(valid).slice(0,10) : [];
-  function apply(reset = false) {
-    colors = !reset && Array.isArray(stored.colors) && stored.colors.length === 2 && stored.colors.every(valid)
+  function apply() {
+    colors = Array.isArray(stored.colors) && stored.colors.length === 2 && stored.colors.every(valid)
       ? stored.colors : [...defaults[root.dataset.theme]];
     const [r,g,b] = rgb(colors[0]);
     const light = (r*.299 + g*.587 + b*.114) > 154;
@@ -108,5 +108,5 @@ export function palette(desktop) {
     if (desktop) el.querySelector('.switch').onchange = e => { glass = e.target.checked; save(); };
     paint(); chips();
   }
-  return { mount, reset() { apply(true); save(); } };
+  return { mount };
 }

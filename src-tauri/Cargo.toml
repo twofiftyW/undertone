@@ -1,6 +1,6 @@
 [package]
 name = "undertone"
-version = "0.1.4-beta"
+version = "0.1.4-beta.1"
 description = "Your own little corner of music."
 authors = ["Undertone"]
 edition = "2021"
@@ -27,6 +27,7 @@ tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+webkit2gtk = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [

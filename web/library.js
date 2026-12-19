@@ -173,7 +173,7 @@ export function replaceLibraryTrack(library, oldId, candidate) {
   return library.tracks[replacements.get(oldId)];
 }
 
-export function mergePCLibrary(local, incoming, deviceId) {
+export function mergePCLibrary(local, incoming, deviceId, recipient) {
   if (incoming?.version !== 1 || !incoming.tracks || ![incoming.liked, incoming.imports, incoming.playlists].every(Array.isArray) || !/^[a-f0-9]{32}$/.test(deviceId)) throw new Error('The PC returned an unsupported library.');
   const merged = structuredClone(local);
   for (const [id, track] of Object.entries(incoming.tracks)) {
@@ -186,11 +186,32 @@ export function mergePCLibrary(local, incoming, deviceId) {
   }
   merged.liked = [...new Set([...local.liked, ...incoming.liked])];
   merged.imports = [...new Set([...local.imports, ...incoming.imports])];
-  const old = local.playlists.filter(p => p.syncDevice === deviceId);
-  merged.playlists = [...local.playlists.filter(p => p.syncDevice !== deviceId), ...incoming.playlists.map(p => {
-    const previous = old.find(item => item.syncId === p.id);
-    return { id: previous?.id || `pc:${deviceId}:${p.id}`, name: p.name, trackIds: [...p.trackIds], syncDevice: deviceId, syncId: p.id, pinnedAt: previous?.pinnedAt ?? p.pinnedAt ?? 0, lastPlayedAt: Math.max(previous?.lastPlayedAt || 0, p.lastPlayedAt || 0) };
-  })];
+  // The receiving device owns its original playlists. A return trip should
+  // never turn a copy into another nested copy or undo newer local edits.
+  const byId = new Map(merged.playlists.map(p => [p.id, p]));
+  const copies = new Map(merged.playlists.filter(p => p.syncDevice).map(p => [p.syncDevice + ':' + p.syncId, p]));
+  for (const p of incoming.playlists) {
+    const source = p.syncDevice || deviceId;
+    const sourceId = p.syncId || p.id;
+    const returning = recipient && source === recipient;
+    const previous = byId.get(returning ? sourceId : p.id) || copies.get(source + ':' + sourceId);
+    if (previous && !previous.syncDevice) {
+      // Preserve local order and duplicates while adding songs from the other device.
+      const existing = new Set(previous.trackIds);
+      previous.trackIds.push(...p.trackIds.filter(id => !existing.has(id)));
+      continue;
+    }
+    const next = { id: previous?.id || (returning ? sourceId : `pc:${source}:${sourceId}`), name: p.name,
+      trackIds: [...p.trackIds], pinnedAt: previous?.pinnedAt ?? p.pinnedAt ?? 0,
+      lastPlayedAt: Math.max(previous?.lastPlayedAt || 0, p.lastPlayedAt || 0) };
+    if (!returning) Object.assign(next, { syncDevice: source, syncId: sourceId });
+    if (previous) Object.assign(previous, next);
+    else {
+      merged.playlists.push(next);
+      byId.set(next.id, next);
+      copies.set(source + ':' + sourceId, next);
+    }
+  }
   merged.downloads = { ...local.downloads, ...incoming.downloads };
   merged.followedArtists = [...new Map([...local.followedArtists, ...(incoming.followedArtists || [])].map(a => [a.id, a])).values()];
   return merged;

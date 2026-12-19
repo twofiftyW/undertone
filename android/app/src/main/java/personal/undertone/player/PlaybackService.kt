@@ -460,12 +460,13 @@ class PlaybackService : Service() {
     @SuppressLint("NotificationPermission")
     private fun refresh(notify: Boolean = true) {
         val playing = isPlaying()
+        val sampledAt = System.currentTimeMillis()
         val pos = position()
         val length = duration()
         prepareNext(playing, pos, length)
         val upcoming = nextLoad?.takeUnless { it.failed }
         val level = if (meterVisible && playing) meter.sample(this, player!!.audioSessionId) else 0.0
-        snapshot = JSONObject().put("wave", meter.envelope).put("level", level).put("index", index).put("key", trackKey(index)).put("session", sessionId).put("serial", serial).put("playedAt", playedAt).put("upcoming", chooseNext(1, false)).put("eqError", equalizer.unavailable).put("nextKey", upcoming?.key.orEmpty()).put("nextPrepared", upcoming?.ready == true).put("handoffs", handoffs).put("playing", playing).put("loading", loading).put("position", pos / 1000.0).put("duration", length / 1000.0).put("shuffle", shuffle).put("repeat", repeat).put("error", error).toString()
+        snapshot = JSONObject().put("wave", meter.envelope).put("level", level).put("index", index).put("key", trackKey(index)).put("session", sessionId).put("serial", serial).put("playedAt", playedAt).put("upcoming", chooseNext(1, false)).put("eqError", equalizer.unavailable).put("nextKey", upcoming?.key.orEmpty()).put("nextPrepared", upcoming?.ready == true).put("handoffs", handoffs).put("playing", playing).put("loading", loading).put("sampledAt", sampledAt).put("position", pos / 1000.0).put("duration", length / 1000.0).put("shuffle", shuffle).put("repeat", repeat).put("error", error).toString()
         val state = if (loading) PlaybackState.STATE_BUFFERING else if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         if (notify) session.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP).setState(state, pos, if (playing) 1f else 0f).build())
         if (notify && index >= 0) getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())

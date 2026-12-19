@@ -4,13 +4,13 @@ import { phoneVisibility } from './phone-visibility.js';
 
 export function deviceLink({ native, android, platform, openDialog, dialogTop, dialog, copied, prepare, toast }) {
   let state = {};
-  let busy = false;
+  let busy = false, includeAudio = true;
   let note = '';
   let timer;
   let choosing = false;
   let pairing = null;
   let phoneScan = null;
-  let requestPolling;
+  let requestPolling, receiving = false, receiveFailed = false;
   const presence = android && native ? phoneVisibility(native, dialog) : null;
 
   function visible(element) {
@@ -40,9 +40,12 @@ export function deviceLink({ native, android, platform, openDialog, dialogTop, d
   function pairedControls() {
     const disabled = busy ? 'disabled' : '';
     return `<p class="link-connected">${h(tr("Paired with"))} <strong>${h(state.address)}</strong></p>
-      <label class="link-audio"><input id="link-audio" type="checkbox" checked ${disabled}>${h(tr("Copy saved audio for offline listening"))}</label>
-      <p class="dialog-description">${h(tr("Adds PC Liked Songs and updates the copied PC playlists. Your phone’s own playlists stay. Keep Undertone open until copying finishes."))}</p>
-      <button class="primary-btn" data-action="link-pull" ${disabled}>${busy ? tr("Copying…") : tr("Copy from PC")}</button>
+      <label class="link-audio"><input id="link-audio" type="checkbox" ${includeAudio ? 'checked' : ''} ${disabled}>${h(tr("Copy saved audio for offline listening"))}</label>
+      <p class="dialog-description">${h(tr("Copy likes, playlists and imported songs in either direction. Keep both apps open until copying finishes."))}</p>
+      <div class="dialog-buttons">
+        <button class="primary-btn" data-action="link-pull" ${disabled}>${tr("Copy from PC")}</button>
+        ${platform === 'android' ? `<button class="secondary-btn" data-action="link-push" ${disabled}>${tr("Copy to PC")}</button>` : ''}
+      </div>
       <div class="dialog-buttons"><button class="secondary-btn" data-action="link-switch" ${disabled}>${h(tr("Choose another PC"))}</button>
         <button class="secondary-btn" data-action="link-forget" ${disabled}>${h(tr("Forget PC"))}</button></div>`;
   }
@@ -226,11 +229,24 @@ export function deviceLink({ native, android, platform, openDialog, dialogTop, d
   }
 
   async function pollPairingRequests() {
-    if (busy || !visible(dialog.querySelector('#pc-pairing-requests'))) return;
+    if (busy || receiving || !state.running) return;
+    receiving = true;
     try {
       state = await native.invoke('link_status');
-      renderPairingRequests();
-    } catch {}
+      if (visible(dialog.querySelector('#pc-pairing-requests'))) renderPairingRequests();
+      if (!state.incoming || receiveFailed) return;
+      const result = await native.invoke('link_inbox', { acknowledge: null });
+      await copied(result);
+      await native.invoke('link_inbox', { acknowledge: result.id });
+      note = tr('Phone library copied to this PC.');
+      toast(note);
+      if (dialog.open && dialog.dataset.kind === 'link') dialog.querySelector('.link-feedback').textContent = note;
+    } catch (error) {
+      if (state.incoming) {
+        receiveFailed = true;
+        toast(tr('Could not save the phone library. Reopen Devices to retry.'));
+      }
+    } finally { receiving = false; }
   }
 
   async function run(operation, args = {}) {
@@ -250,6 +266,7 @@ export function deviceLink({ native, android, platform, openDialog, dialogTop, d
   }
   async function show() {
     if (!native) { toast(tr("Device connection is available in the installed app.")); return; }
+    receiveFailed = false;
     presence?.stop();
     choosing = false;
     note = '';
@@ -292,22 +309,34 @@ export function deviceLink({ native, android, platform, openDialog, dialogTop, d
     'link-forget': () => run('link_forget'),
     'link-revoke': () => run('link_revoke'),
     'link-firewall': async () => { const result = await run('link_firewall'); if (result !== null && dialog.open && dialog.dataset.kind === 'link') dialog.querySelector('.link-feedback').textContent = tr("Undertone is allowed on your local Wi-Fi network."); },
-    'link-pull': async () => {
-      const audio = document.querySelector('#link-audio')?.checked !== false;
-      busy = true; note = tr("Reading the PC library…"); render();
-      clearInterval(timer);
-      timer = setInterval(async () => {
-        try { const update = await native.invoke('link_status'); if (!busy) return; state = update; if (dialog.open && dialog.dataset.kind === 'link') render(); } catch { /* The copy reports its own connection error. */ }
-      }, 2000);
-      try {
-        const result = await native.invoke('link_pull', { audio });
-        await copied(result);
-        note = tr('Playlists copied: {playlists}. New audio files: {files}.', { playlists: result.library.playlists.length, files: result.copied });
-        toast(tr("PC library copied. Saved audio is ready offline."));
-      } catch (error) { note = String(error.message || error); }
-      finally { busy = false; clearInterval(timer); if (dialog.open && dialog.dataset.kind === 'link') render(); }
-    },
+    'link-push': () => transfer(true),
+    'link-pull': () => transfer(false),
   };
+
+  async function transfer(push) {
+    if (busy) return;
+    const audio = includeAudio = document.querySelector('#link-audio')?.checked !== false;
+    busy = true; note = tr(push ? "Copying to PC…" : "Reading the PC library…"); render();
+    clearInterval(timer);
+    timer = setInterval(async () => {
+      try { const update = await native.invoke('link_status'); if (!busy) return; state = update; if (dialog.open && dialog.dataset.kind === 'link') render(); } catch { /* The copy reports its own connection error. */ }
+    }, 2000);
+    try {
+      if (push) {
+        await prepare();
+        const result = await native.invoke('link_push', { audio });
+        note = tr('Playlists copied: {playlists}. New audio files: {files}.', { playlists: result.playlists, files: result.copied });
+        toast(tr('Sent to PC.'));
+        return;
+      }
+      const result = await native.invoke('link_pull', { audio });
+      await copied(result);
+      note = tr('Playlists copied: {playlists}. New audio files: {files}.', { playlists: result.library.playlists.length, files: result.copied });
+      toast(tr("PC library copied. Saved audio is ready offline."));
+    } catch (error) { note = String(error.message || error); }
+    finally { busy = false; clearInterval(timer); if (dialog.open && dialog.dataset.kind === 'link') render(); }
+  }
+
   async function submit() {
     const form = dialog.querySelector('#link-form');
     if (!form || busy || !form.reportValidity()) return;
@@ -326,7 +355,7 @@ export function deviceLink({ native, android, platform, openDialog, dialogTop, d
       const result = await pairing;
       state = result;
       choosing = false;
-      note = tr("Paired. Tap Copy from PC to bring your library over.");
+      note = tr("Paired. Choose a copy direction.");
     } catch (error) {
       if (visible(form)) message.textContent = tr(String(error.message || error));
       return;

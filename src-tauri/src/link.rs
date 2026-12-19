@@ -92,6 +92,23 @@ pub fn link_confirm_pair(app: tauri::AppHandle, id: String, approved: bool) -> R
     Ok(())
 }
 
+// The server publishes the inbox atomically. Only acknowledge the exact
+// transfer the running app has merged and successfully saved.
+#[tauri::command]
+pub async fn link_inbox(app: tauri::AppHandle, acknowledge: Option<String>) -> Result<Value, String> {
+    let path = app.path().app_data_dir().map_err(|e| e.to_string())?.join("link/incoming.json");
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        let result: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        if let Some(id) = acknowledge {
+            if result["id"] != id { return Err("The phone transfer changed.".to_owned()); }
+            std::fs::remove_file(path).map_err(|e| e.to_string())?;
+            return Ok(Value::Null);
+        }
+        Ok(result)
+    }).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn link_status(app: tauri::AppHandle, link: State<'_, Link>) -> Result<Value, String> {
     let mut state = link.0.lock().map_err(|_| "The PC link is unavailable")?;
@@ -99,6 +116,7 @@ pub fn link_status(app: tauri::AppHandle, link: State<'_, Link>) -> Result<Value
         if child.try_wait().map_err(|e| e.to_string())?.is_none() {
             let mut result = details.clone();
             if let Ok(path) = app.path().app_data_dir() {
+                result["incoming"] = json!(path.join("link/incoming.json").is_file());
                 if let Ok(bytes) = std::fs::read(path.join("link/pairing-requests.json")) {
                     if let Ok(mut requests) = serde_json::from_slice::<Vec<Value>>(&bytes) {
                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)

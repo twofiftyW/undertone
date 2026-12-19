@@ -57,6 +57,21 @@ export function activeLyricIndex(lines, seconds) {
   return low && lines[low - 1].text ? low - 1 : -1;
 }
 
+// Keep media time and the visual lead separate. Only lyrics and their
+// tap targets use the lead. File timestamps and player controls stay exact.
+export function lyricLead() {
+  try {
+    const value = localStorage.getItem('undertone.lyricsLead');
+    if (value != null && Number.isFinite(+value)) return Math.max(-2, Math.min(2, +value));
+  } catch {}
+  return 1;
+}
+
+export function lyricPosition(position, elapsedMs, running, lead) {
+  // Native samples arrive 150–500 ms apart. Never advance indefinitely on a stall.
+  return position + lead + (running ? Math.min(550, Math.max(0, elapsedMs)) / 1000 : 0);
+}
+
 function lyricContent(record) {
   if (record.instrumental) return { kind: 'instrumental' };
   if (Array.isArray(record.timedLines)) {
@@ -107,9 +122,11 @@ export function createLyricsSession(load, view, saveText) {
   const confirmed = new Map();
   let trackKey = '', request = 0, lines = null, position = 0;
 
-  function sync(seconds) {
+  let sampleTime = 0;
+  function sync(seconds, sampled = performance.now()) {
     position = Number.isFinite(seconds) ? seconds : 0;
-    if (lines && view.isOpen()) view.highlight(activeLyricIndex(lines, position), position);
+    sampleTime = sampled;
+    if (lines && view.isOpen()) view.highlight(activeLyricIndex(lines, position), position, sampleTime);
   }
 
   async function open(track) {
@@ -124,7 +141,7 @@ export function createLyricsSession(load, view, saveText) {
     view.render(result);
     if (result.refreshSync && globalThis.navigator?.onLine !== false) {
       // Keep older saved lyrics usable while looking for finer timing.
-      if (result.kind === 'timed') { lines = result.lines; sync(position); }
+      if (result.kind === 'timed') { lines = result.lines; sync(position, sampleTime); }
       try { result = await load(track, { refreshSync: true }); }
       catch { return; }
       if (ticket !== request || !view.isOpen() || result?.kind !== 'timed') return;
@@ -132,7 +149,7 @@ export function createLyricsSession(load, view, saveText) {
     }
     if (result.kind === 'timed') {
       lines = result.lines;
-      sync(position);
+      sync(position, sampleTime);
     }
   }
 
@@ -157,6 +174,7 @@ export function createLyricsSession(load, view, saveText) {
     trackKey = key;
     lines = null;
     position = 0;
+    sampleTime = performance.now();
     ++request;
     if (!view.isOpen()) return;
     if (track) return open(track);

@@ -1,15 +1,16 @@
 import { formatTime, escapeHTML as h, fileMetadata, nextQueueIndex, shuffleQueueKeys, filterPlaylistTracks, removePlaylistEntry, matches, emptyLibrary, rankTracks, sortReleases, sortPlaylists, queueEntries, moveQueueEntry, playableSelection, insertUpNext, listeningArtists } from "./core.js";
+import { searchSources } from './search.js';
 import { isFileDrag, searchTracks } from "./core.js";
 import { nativeRuntime as native, musicRequest, parseSpotifyFile, spotifyJobRequest } from "./runtime.js";
 import { spotifyJobClient } from "./spotify-job.js";
-import { iconNames, appIconPath, restoreAppIcon, selectAppIcon, iconSyncEnabled, setIconSync, syncIconWithTheme } from './app-icon.js';
+import { iconNames, appIconPath, restoreAppIcon, selectAppIcon, iconSyncEnabled, setIconSync } from './app-icon.js';
 import { BrowserPlayer, LinuxPlayer, inPreloadWindow, isStreamingAudio } from "./player.js";
 import { watchWaveform } from './waveform.js';
 import { palette } from './palette.js';
 import { equalizer } from './equalizer.js';
 import { catalogSource, ensurePlaybackSession } from './playback-session.js';
 import { WindowsCatalogPlayer } from './windows-catalog-player.js';
-import { createLyricsLoader, createLyricsSession } from './lyrics.js';
+import { createLyricsLoader, createLyricsSession, lyricLead } from './lyrics.js';
 import { showLyricsTrack } from './lyrics-layout.js';
 import { createLyricsView } from './lyrics-view.js';
 import { supportedRecording, canDownload, resolveCatalogAudio, appendSpotifyPreview, prepareSpotifyCollections, appendSpotifyToPlaylist, replaceLibraryTracks, mergePCLibrary, savedTrackMetadata, isDuplicateImport } from "./library.js";
@@ -45,7 +46,8 @@ const eq = equalizer(async bands => {
 if (!nativeAudio && eq.values) audio.setEqualizer(eq.values);
 const view = $("#view");
 const dialog = $("#dialog");
-const lyricsView = createLyricsView({ dialog, openDialog, closeDialog, seekPlayback });
+const lyricsView = createLyricsView({ dialog, openDialog, closeDialog, seekPlayback,
+  mediaTime: audio instanceof BrowserPlayer ? () => audio.currentTime : null });
 const lyricsSession = createLyricsSession(createLyricsLoader(query => musicRequest('lyrics', query)), lyricsView, query => musicRequest('lyrics', query));
 let library = emptyLibrary();
 let db;
@@ -334,11 +336,21 @@ function renderSearch() {
   const music = searchTracks(searchData, searchCategory);
   const exactArtist = searchData.artists?.find(a => a.name.normalize("NFKC").toLocaleLowerCase() === query.normalize("NFKC").toLocaleLowerCase());
   let output = `<div class="search-page-heading"><div><span class="eyebrow">${h(tr("FIND YOUR SOUND"))}</span><h1>${h(searchCategory === 'navidrome' && !query ? 'Navidrome' : tr('Results for “{query}”', { query }))}</h1></div><span class="search-status">${videoLoading ? `<i class="loading-dot"></i>${h(tr("Checking YouTube for more matches…"))}` : remoteStatus === "ready" ? countLabel(music.length, 'recording') : remoteStatus === 'loading' ? tr("Searching…") : ''}</span></div>`;
-  const localMatches = getTracks(library.imports).filter(t => matches(t, query));
   output += `<div class="search-filters" aria-label="${h(tr("Search result types"))}">${tabs.map(([value, label]) => `<button class="chip ${searchCategory === value ? "active" : ""}" data-action="search-filter" data-filter="${value}" aria-pressed="${searchCategory === value}">${label}</button>`).join("")}</div>`;
-  if (remoteStatus === "loading") return output + skeleton();
+  if (remoteStatus === "loading") {
+    if (['all','songs'].includes(searchCategory) && query) {
+      const hits = [];
+      for (const track of Object.values(library.tracks)) {
+        if (matches(track, query)) hits.push(track);
+        if (hits.length === 8) break;
+      }
+      if (hits.length) { remoteTracks = hits; return output + `<section class="music-section" data-context="quick-search"><h2>${h(tr('Your library'))}</h2>${trackRows(hits)}</section>`; }
+    }
+    return output + skeleton();
+  }
   if (remoteStatus === "error") return output + catalogFailure();
   if (searchCategory === 'navidrome') return output + (music.length ? trackRows(music) : '<p class="catalog-empty">' + h(tr('No matches on Navidrome.')) + '</p>');
+  const localMatches = getTracks(library.imports).filter(t => matches(t, query));
   if (searchData.notice) output += `<p class="catalog-notice">${h(tr(searchData.notice))}</p>`;
   if (searchCategory !== 'videos') output += `<button class="text-button fallback-search" data-action="search-youtube">${h(tr("Search YouTube songs too"))}</button>`;
   if (searchCategory === "videos" && videoLoading && !searchData.fallbackLoaded) return output + skeleton();
@@ -588,8 +600,10 @@ async function loadCatalog(force = false) {
   const ticket = ++requestId;
   const target = page;
   const q = query;
+  clearTimeout(searchTimer);
   catalogError = "";
   videoLoading = false;
+  if (target === "search") { remoteTracks = []; searchData = catalogCache.get(q) || { tracks: [], albums: [], artists: [] }; }
   if (target === "search" && !q && !(server && searchCategory === 'navidrome')) { remoteStatus = "ready"; render(); return; }
   remoteStatus = "loading";
   render();
@@ -614,14 +628,24 @@ async function loadCatalog(force = false) {
         else render();
         return;
       }
-      const result = !force && previous?.musicLoaded ? previous : await musicRequest('search', { query: q, force });
+      const valid = () => ticket === requestId && page === 'search' && query === q;
+      const result = !force && previous?.musicLoaded ? previous :
+        await searchSources(musicRequest, q, force, !!server, valid, partial => {
+          if (!valid() || searchCategory === 'videos') return;
+          searchData = { ...searchData, ...partial };
+          registerCatalog(searchData);
+          remoteTracks = searchData.tracks;
+          remoteStatus = 'ready';
+          render();
+        });
       if (ticket !== requestId) return;
       searchData = { ...result, musicLoaded: true };
       const cached = catalogCache.get(q);
       if (!force && cached?.fallbackLoaded) searchData = { ...searchData, videos: cached.videos, fallbackLoaded: true };
       registerCatalog(searchData);
       remoteTracks = searchData.tracks;
-      catalogCache.set(q, searchData);
+      if (!result.transient) catalogCache.set(q, searchData);
+      if (catalogCache.size > 80) catalogCache.delete(catalogCache.keys().next().value);
     } else if (target.startsWith("artist:")) {
       const id = target.slice(7);
       const result = !force && artists.get(id)?.tracks ? artists.get(id) : await musicRequest("artist", { id, name: artists.get(id)?.name, force });
@@ -671,8 +695,11 @@ function navigationSnapshot() {
 function transitionPage(back) {
   if (!view.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   view.getAnimations().forEach(animation => animation.cancel());
-  view.animate([{ opacity: .35, transform: 'translateX(' + (back ? -14 : 14) + 'px)' },
-    { opacity: 1, transform: 'none' }], { duration: mobileApp ? 195 : 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  const distance = (back ? -1 : 1) * (mobileApp ? 18 : 24);
+  view.animate([
+    { opacity: .35, transform: `translate3d(${distance}px, 0, 0)` },
+    { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+  ], { duration: mobileApp ? 260 : 340, easing: 'cubic-bezier(.18,.78,.2,1)' });
 }
 
 function navigate(next, remember = true) {
@@ -817,8 +844,8 @@ function showTrackLyrics() {
   return opened;
 }
 
-function updateProgress(position = audio.currentTime, duration = audio.duration) {
-  lyricsSession.sync(position);
+function updateProgress(position = audio.currentTime, duration = audio.duration, age = 0) {
+  lyricsSession.sync(position, performance.now() - age);
   const length = Number.isFinite(duration) && duration > 0 ? duration : current?.duration || 0;
   lyricsView.progress(lyricsSession.position, length);
   if (!seeking) {
@@ -1174,30 +1201,17 @@ function openSettings(tab = settingsTab) {
 }
 
 function appearanceDialog() {
-  const currentTheme = document.documentElement.dataset.theme;
   const sync = iconSyncEnabled();
-  const choices = Object.entries(window.undertoneAppearance.names).map(([id, name]) => `
-    <label class="theme-choice">
-      <input type="radio" name="theme" value="${id}" ${id === currentTheme ? 'checked autofocus' : ''}>
-      <span class="theme-card">
-        <span class="theme-preview" data-theme-preview="${id}" aria-hidden="true">
-          <span class="theme-sleeve">${icon('disc')}</span><span class="theme-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-        </span>
-        <span class="theme-label">${h(tr(name))}${icon('check')}</span>
-      </span>
-    </label>`).join('');
   const icons = Object.entries(iconNames).map(([id, name]) => `
-    <label class="theme-choice icon-choice">
+    <label class="icon-choice">
       <input type="radio" name="app-icon" value="${id}" ${id === document.documentElement.dataset.appIcon ? 'checked' : ''} ${sync ? 'disabled' : ''}>
-      <span class="theme-card icon-card">
+      <span class="icon-card">
         <img src="${appIconPath(id)}" alt="" width="40" height="40">
         <span>${h(tr(name))}</span>${icon('check')}
       </span>
     </label>`).join('');
   openDialog(`${settingsHeader('appearance')}
     <div id="palette"></div>
-    <h3 class="appearance-heading" id="theme-heading">${h(tr('Theme'))}</h3>
-    <div class="theme-choices" role="radiogroup" aria-labelledby="theme-heading">${choices}</div>
     ${platform === 'ios' ? '' : `<h3 class="appearance-heading icon-heading" id="app-icon-heading">${h(tr('App icon'))}</h3>
     <label class="icon-sync">
       <input type="checkbox" name="sync-app-icon" aria-controls="app-icon-choices" ${sync ? 'checked' : ''}>
@@ -1252,7 +1266,7 @@ async function addTrackToPlaylist(playlistId, trackId) {
 }
 
 function about() {
-  const version = updates?.version || "0.1.0-beta";
+  const version = updates?.version || "0.1.4.1 Beta";
   openDialog(`${settingsHeader('about')}<div class="about-brand"><img data-app-icon src="${appIconPath()}" width="44" height="44" alt=""><h2>undertone.</h2></div><div class="about-list"><div><strong>${h(tr("Music, with less noise."))}</strong>${h(tr("No app account, ads, or subscription."))}</div><div><strong>${h(tr("Search Monochrome."))}</strong>${h(tr("Songs, artists, albums, and release tracks come from its public Tracks catalog."))}</div><div><strong>${h(tr("YouTube when a song is missing."))}</strong>${h(tr("Search and Spotify matching try YouTube if Monochrome has no match. Music videos have their own tab."))}</div><div><strong>${h(tr("Artist mixes."))}</strong>${h(tr("Your listening and likes choose an artist, then mix more of their catalog. This source doesn’t currently provide similar-artist recommendations."))}</div><div><strong>${h(tr("Sound that follows your computer."))}</strong>${h(tr("Undertone has its own volume channel and uses your system’s default output."))}</div><div><strong>${h(tr("Listen offline."))}</strong>${h(tr("Download songs, albums, or playlists. Saved audio is used before an internet stream."))}</div><div><strong>${h(tr("Bring your Spotify library."))}</strong>${h(tr("Import playlists and Liked Songs from account-data JSON/ZIP files or playlist CSVs. Unmatched songs stay visible for review."))}</div><div><strong>${h(tr("Your collection stays yours."))}</strong>${h(tr("Imported files, downloads, and your library stay on this device. Connect your phone and PC to copy them over Wi-Fi."))}</div><div><strong>${h(tr("A few shortcuts."))}</strong>${h(tr("Space to play or pause. / to search. M to mute."))}</div></div><p class="about-version">Undertone ${h(version)} · ${platform === "ios" ? "iOS" : nativeAudio ? "Android" : platform === "windows" ? "Windows" : "Linux"}</p>`, 'settings-about');
 }
 
@@ -1391,6 +1405,7 @@ function playbackContext(button) {
   const context = button.closest("[data-context]")?.dataset.context;
   if (context === "recent") return getTracks(library.recent);
   if (context === "artist-videos") return currentArtist()?.videos || [];
+  if (context === "quick-search") return remoteTracks;
   if (context === "local-search") return getTracks(library.imports).filter(t => matches(t, query));
   if (context?.startsWith("home:")) return homeData.sections[Number(context.slice(5))]?.tracks || [];
   return collectionTracks();
@@ -1574,10 +1589,26 @@ async function lyricsSettings(returnToSong) {
   const keys = await musicRequest('lyrics', { keyStatus: true });
   openDialog(`${dialogTop(tr('Lyrics settings'))}
     <p class="dialog-description">${tr('Timed lyrics load automatically from Better Lyrics, QQ and LRCLIB. Genius is the plain text fallback. Your token stays on this device.')}</p>
+    <div class="lyric-timing">
+      <label for="lyric-lead">${tr('Lyrics timing')} <output for="lyric-lead"></output></label>
+      <input type="range" id="lyric-lead" min="-2" max="2" step="0.05" value="${lyricLead()}">
+      <div><span>${tr('Later')}</span><button type="button">${tr('Original timing')}</button><span>${tr('Earlier')}</span></div>
+    </div>
     <form id="provider-keys"><label class="dialog-field">${tr('Genius access token')}
       <input class="dialog-input" name="genius" type="password" maxlength="512" autocomplete="off" placeholder="${tr(keys.genius ? 'Saved' : 'Not connected')}"></label>
       <div class="dialog-buttons"><button class="secondary-btn" type="submit" value="clear">${tr('Clear token')}</button>
       <button class="primary-btn" type="submit">${tr('Save')}</button></div></form>`, 'providers');
+  const lead = $('#lyric-lead');
+  function showLead() {
+    const value = Number(lead.value);
+    const label = (value > 0 ? '+' : '') + Math.round(value * 1000) + ' ms';
+    $('.lyric-timing output').value = label;
+    lead.setAttribute('aria-valuetext', label);
+    lead.style.setProperty('--fill', (value + 2) * 25 + '%');
+  }
+  lead.oninput = () => { showLead(); localStorage.setItem('undertone.lyricsLead', lead.value); };
+  $('.lyric-timing button').onclick = () => { lead.value = 0; lead.oninput(); };
+  showLead();
   $('#provider-keys').onsubmit = async event => {
     event.preventDefault();
     const args = { saveKeys: true };
@@ -1986,7 +2017,7 @@ async function playSelection(button) {
 
 const link = deviceLink({ native, android: mobileApp, platform, openDialog,
   dialogTop: title => `${settingsHeader('devices')}<h3 class="appearance-heading">${h(title)}</h3>`, dialog, toast, prepare: saveLibrary, copied: async result => {
-  library = mergePCLibrary(library, result.library, result.deviceId);
+  library = mergePCLibrary(library, result.library, result.deviceId, result.recipient);
   Object.values(library.tracks).forEach(track => tracks.set(track.id, track));
   library.followedArtists.forEach(a => artists.set(a.id, a));
   await saveLibrary();
@@ -2020,6 +2051,7 @@ const actions = {
     if (platform === 'android' && searchCategory !== button.dataset.filter) navigationHistory.push(navigationSnapshot());
     searchCategory = button.dataset.filter;
     if (!query && searchCategory !== 'navidrome') {
+      ++requestId;
       query = ''; $('#search').value = ''; render(); return;
     }
     if (searchCategory === 'navidrome' || searchData.serverOnly) { loadCatalog(); return; }
@@ -2251,13 +2283,17 @@ document.addEventListener("submit", async (event) => {
 $("#search").addEventListener("input", () => {
   if (page !== "search") navigationHistory.push(navigationSnapshot());
   query = $("#search").value.trim();
+  searchData = catalogCache.get(query) || { tracks: [], albums: [], artists: [] };
   page = "search";
   ++requestId;
   remoteStatus = "loading";
   videoLoading = false;
   render();
   clearTimeout(searchTimer);
-  if (query || searchCategory === 'navidrome') searchTimer = setTimeout(() => loadCatalog(), 450);
+  if (query || searchCategory === 'navidrome') {
+    if (catalogCache.has(query) && searchCategory !== 'navidrome') loadCatalog();
+    else searchTimer = setTimeout(() => loadCatalog(), 160);
+  }
 });
 view.addEventListener('input', event => {
   if (event.target.id === 'playlist-search') updatePlaylistSearch(event.target);
@@ -2278,12 +2314,7 @@ $("#file-input").addEventListener("cancel", event => { delete event.target.datas
 $("#spotify-file-input").addEventListener("change", event => { const files = [...event.target.files]; event.target.value = ""; if (files.length) readSpotifyFiles(files); });
 document.addEventListener("change", (event) => {
   let iconChange;
-  if (event.target.name === 'theme' && event.target.checked) {
-    window.undertoneAppearance.select(event.target.value);
-    colors.reset();
-    colors.mount($('#palette'));
-    iconChange = syncIconWithTheme();
-  } else if (event.target.name === 'sync-app-icon') {
+  if (event.target.name === 'sync-app-icon') {
     iconChange = setIconSync(event.target.checked);
   } else if (event.target.name === 'app-icon' && event.target.checked) {
     iconChange = selectAppIcon(event.target.value);
@@ -2445,7 +2476,8 @@ if (nativeAudio) {
       else if (state.playing && current && state.playedAt && markPlaylistPlayed(current.playlistId, state.playedAt)) saveLibrary().catch(() => {});
       if (typeof state.shuffle === "boolean" && (shuffle !== state.shuffle || repeat !== state.repeat)) { shuffle = state.shuffle; repeat = state.repeat; updateModes(); }
       if (state.duration > 0 && current) current.duration = state.duration;
-      updateProgress(state.position || 0, state.duration || current?.duration || 0);
+      const age = state.playing && state.sampledAt ? Math.min(550, Math.max(0, Date.now() - state.sampledAt)) : 0;
+      updateProgress(state.position || 0, state.duration || current?.duration || 0, age);
     } catch (error) { console.error(error); }
   }, 250);
 }
