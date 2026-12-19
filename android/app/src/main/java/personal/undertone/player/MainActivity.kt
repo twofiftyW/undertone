@@ -137,6 +137,11 @@ class MainActivity : Activity() {
     override fun onBackPressed() = navigateBack()
 
     @Deprecated("Legacy result API remains available on Android 8+")
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized) webView.evaluateJavascript("window.dispatchEvent(new Event('undertone-resume'))", null)
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == AppUpdates.INSTALL_PERMISSION) {
@@ -193,6 +198,12 @@ class DeviceBridge(private val context: Context, private val callback: (String, 
 
     @JavascriptInterface fun request(id: String, operation: String, args: String) {
         if (!Regex("[a-z0-9-]{1,60}").matches(id) || args.length > 2 * 1024 * 1024) return
+        if (operation == "playback_check") {
+            (context as? MainActivity)?.runOnUiThread {
+                playbackCheck(context) { response -> callback(id, response) }
+            }
+            return
+        }
         if (operation == "app_update") {
             (context as? MainActivity)?.updates?.request(args) { response -> callback(id, response) }
             return
@@ -234,6 +245,13 @@ class DeviceBridge(private val context: Context, private val callback: (String, 
 
     @JavascriptInterface fun getAppIcon(): String = reply { launcherIcons.current() }
     @JavascriptInterface fun consumeSpotifyImportIntent(): Boolean = (context as? MainActivity)?.consumeImportIntent() ?: false
+    @JavascriptInterface fun enableVisualizer() {
+        (context as? MainActivity)?.runOnUiThread {
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+                context.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 43)
+        }
+    }
+
     @JavascriptInterface fun appVersion(): String = BuildConfig.VERSION_NAME
     @JavascriptInterface fun setAppIcon(id: String): String = reply { launcherIcons.select(id) }
 
@@ -276,6 +294,13 @@ class DeviceBridge(private val context: Context, private val callback: (String, 
             else -> throw IllegalArgumentException("Unknown Audius document")
         }
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    }
+
+    @JavascriptInterface fun geniusPage(url: String): String = reply {
+        val uri = Uri.parse(url)
+        require(url.startsWith("https://genius.com/") && uri.host == "genius.com")
+        context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         true
     }
 
@@ -368,7 +393,7 @@ class PlaybackBridge(private val context: Context) {
         context.startService(Intent(context, PlaybackService::class.java).setAction("replace").putExtra("request", request))
     }
     @JavascriptInterface fun command(action: String, value: String) {
-        if (!PlaybackService.running || action !in setOf("toggle", "next", "previous", "seek", "volume", "shuffle", "repeat", "language", "stop")) return
+        if (!PlaybackService.running || action !in setOf("toggle", "next", "previous", "seek", "volume", "equalizer", "meter", "shuffle", "repeat", "language", "stop")) return
         context.startService(Intent(context, PlaybackService::class.java).setAction(action).putExtra("value", value.take(64)))
     }
     @JavascriptInterface fun state(): String = PlaybackService.snapshot

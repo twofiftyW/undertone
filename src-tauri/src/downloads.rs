@@ -98,6 +98,15 @@ fn open_external(url: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn genius_page(url: String) -> Result<(), String> {
+    let parsed = tauri::Url::parse(&url).map_err(|_| "Invalid Genius URL")?;
+    if parsed.scheme() != "https" || parsed.host_str() != Some("genius.com") || !url.starts_with("https://genius.com/") {
+        return Err("Invalid Genius URL".into());
+    }
+    open_external(parsed.as_str())
+}
+
+#[tauri::command]
 pub fn spotify_help() -> Result<(), String> {
     open_external("https://www.spotify.com/account/privacy/")
         .map_err(|_| "Open Spotify’s account privacy page to request your account-data export".to_owned())

@@ -9,16 +9,20 @@ export function lyricsLayout() {
       <h2 class="lyrics-heading" id="dialog-title">${icon('lyrics')}${tr('Lyrics')}</h2>
       <button type="button" class="lyrics-close" data-action="close-dialog" aria-label="${tr('Close dialog')}" autofocus>${icon('close')}</button>
       <div class="lyrics-recording">
-        <div class="lyrics-cover" aria-hidden="true"><span class="lyrics-vinyl"></span><img alt="" hidden></div>
-        <div class="lyrics-metadata"><h3 class="lyrics-title" dir="auto"></h3><p class="lyrics-artist" dir="auto"></p></div>
+        <div class="album-stage"><span class="album-tag">${icon('disc')}${tr('Now playing')}</span>
+        <div class="lyrics-cover" aria-hidden="true"><span class="missing-cover">${icon('music')}</span><img alt="" hidden></div></div>
+        <div class="lyrics-metadata"><h3 class="lyrics-title" dir="auto"></h3><p class="lyrics-artist" dir="auto"></p>
+          <button type="button" class="icon-btn stage-like" data-action="like-current" aria-label="${tr('Like current song')}">${icon('heart')}</button></div>
       </div>
       <div class="lyrics-reader">
         <div class="lyrics-scroll" role="region" aria-label="${tr('Lyrics')}" tabindex="0" hidden></div>
         <div class="lyrics-feedback">
           <p class="lyrics-status" role="status"></p>
+          <button type="button" class="genius-link secondary-btn" data-action="genius" hidden></button>
+          <button type="button" class="lyrics-config secondary-btn" data-action="lyrics-config" hidden>${tr('Lyrics settings')}</button>
           <button type="button" class="lyrics-load" data-action="lyrics-retry" hidden></button>
         </div>
-        <div class="lyrics-footer" hidden><span class="lyrics-credit">LRCLIB</span><button type="button" class="lyrics-follow" hidden></button></div>
+        <div class="lyrics-footer" hidden><span class="lyrics-credit"></span><button type="button" class="lyrics-follow" hidden></button></div>
         <p class="lyrics-note" role="status" hidden></p>
       </div>
       <div class="lyrics-player">
@@ -27,10 +31,19 @@ export function lyricsLayout() {
           <span class="lyrics-elapsed">0:00</span><span class="lyrics-duration">0:00</span>
         </div>
         <div class="lyrics-controls">
+          <button type="button" data-action="shuffle" aria-label="${tr('Turn shuffle on')}">${icon('shuffle')}</button>
           <button type="button" class="lyrics-previous" data-action="previous" aria-label="${tr('Previous track')}">${icon('prev')}</button>
           <button type="button" class="lyrics-play" data-action="play-pause" aria-label="${tr('Play')}">${icon('play')}</button>
           <button type="button" class="lyrics-next" data-action="next" aria-label="${tr('Next track')}">${icon('next')}</button>
+          <button type="button" data-action="repeat" aria-label="${tr('Repeat off')}">${icon('repeat')}</button>
         </div>
+        <button type="button" class="reader-toggle" data-action="reader-toggle">${icon('lyrics')}<span>${tr('Lyrics')}</span></button>
+      </div>
+      <div class="stage-cards">
+        <button type="button" class="stage-next" data-action="stage-next"><span>${icon('queue')}${tr('Up next')}</span><div></div></button>
+        <div class="visualizer"><span>${icon('volume')}${tr('Visualizer')}</span>
+          <canvas width="420" height="90" aria-hidden="true"></canvas>
+          <button type="button" data-action="enable-meter" hidden>${tr('Tap to enable')}</button></div>
       </div>
     </div>`;
 }
@@ -46,14 +59,14 @@ export function showLyricsTrack(dialog, track) {
   const blurred = backdrop.querySelector('img');
   blurred.hidden = true;
   blurred.removeAttribute('src');
-  resetColors(backdrop);
+  resetColors(dialog);
   const cover = new Image();
   cover.alt = '';
   cover.hidden = true;
   previous.replaceWith(cover);
   if (!artwork) return;
   const saved = savedCoverColors(artwork);
-  if (saved) setColors(backdrop, saved);
+  if (saved) setColors(dialog, saved);
   else cover.crossOrigin = 'anonymous';
   cover.onload = () => {
     if (!cover.isConnected) return;
@@ -62,7 +75,7 @@ export function showLyricsTrack(dialog, track) {
     let colors;
     try { colors = sampleCover(cover); } catch { /* Some CDNs allow display but disallow reading pixels. */ }
     if (colors) {
-      setColors(backdrop, colors);
+      setColors(dialog, colors);
       rememberCoverColors(artwork, colors);
     } else {
       blurred.src = artwork;
@@ -78,12 +91,18 @@ export function showLyricsTrack(dialog, track) {
   cover.src = artwork;
 }
 
-function resetColors(backdrop) {
-  for (const name of ['--lyrics-wash', '--lyrics-glow', '--lyrics-base']) backdrop.style.removeProperty(name);
+function resetColors(dialog) {
+  for (const name of ['--lyrics-wash', '--lyrics-glow', '--lyrics-base', '--primary', '--second', '--accent']) {
+    dialog.style.removeProperty(name);
+  }
 }
 
-function setColors(backdrop, [hue, saturation, lightness, secondary]) {
-  backdrop.style.setProperty('--lyrics-wash', `hsl(${hue}, ${saturation}%, ${lightness}%)`);
-  backdrop.style.setProperty('--lyrics-glow', `hsl(${secondary}, ${saturation}%, ${lightness - 7}%)`);
-  backdrop.style.setProperty('--lyrics-base', `hsl(${hue}, ${saturation}%, ${Math.round(lightness / 3)}%)`);
+function setColors(dialog, [h, s, l, h2, s2, l2]) {
+  const tone = (hue, saturation, lightness) => `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+  dialog.style.setProperty('--lyrics-wash', tone(h,s,l));
+  dialog.style.setProperty('--lyrics-glow', tone(h2,s2,l2));
+  dialog.style.setProperty('--lyrics-base', tone(h,s,10));
+  dialog.style.setProperty('--primary', tone(h,s,68));
+  dialog.style.setProperty('--second', tone(h2,s2,77));
+  dialog.style.setProperty('--accent', tone(h,s,77));
 }

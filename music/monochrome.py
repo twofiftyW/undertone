@@ -4,9 +4,17 @@ import random
 import re
 import threading
 from datetime import date
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+from urllib.parse import urlencode
+
 import requests
 
-BASE = 'https://tracks.monochrome.st'
+API = 'https://apiv2.monochrome.st'
+BASE = API + '/default'
 IDENTIFIER = re.compile(r'[0-9]{17,20}\Z')
 _match_worker = threading.local()
 
@@ -225,3 +233,41 @@ def choose_recording(seed, candidates):
         ranked.append((score, clear, candidate))
     ranked.sort(key=lambda item: item[0], reverse=True)
     return {'track': ranked[0][2] if ranked and ranked[0][1] else None, 'candidates': [item[2] for item in ranked[:6]], 'reason': '' if ranked and ranked[0][1] else 'No clear recording match.'}
+
+
+def playback_session(token=None):
+    """Only share the short-lived session with local playback and download workers."""
+    cache = Path(os.environ.get('UNDERTONE_CACHE_DIR', Path.home() / '.cache/undertone/catalog'))
+    path = cache / 'playback-session.json'
+    if token is None:
+        try:
+            data = json.loads(path.read_text())
+            if float(data['expires']) > time.time() + 60 and isinstance(data['session'], str):
+                return data
+        except (OSError, KeyError, ValueError, TypeError):
+            pass
+        return None
+    if not isinstance(token, str) or not 1 <= len(token) <= 4096:
+        raise ValueError('Invalid playback check.')
+    try:
+        response = requests.post(API + '/session', json={'token': token}, timeout=(6, 15), allow_redirects=False)
+        response.raise_for_status()
+        data = response.json()
+        session = data['session']
+        expires = int(data['expires']) if session else int(time.time()) + 600
+        if not isinstance(session, str) or expires <= time.time():
+            raise ValueError()
+    except (requests.RequestException, KeyError, TypeError, ValueError) as error:
+        raise ValueError('Monochrome could not verify playback. Please try again.') from error
+    result = {'session': session, 'expires': expires}
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', dir=cache, delete=False) as out:
+        json.dump(result, out)
+    os.replace(out.name, path)
+    return result
+
+
+def stream_url(ident):
+    url = BASE + '/track/' + identifier(ident, 'track')
+    session = (playback_session() or {}).get('session')
+    return url + '?' + urlencode({'s': session}) if session else url

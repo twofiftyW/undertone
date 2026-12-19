@@ -100,11 +100,13 @@ function mergeTrackOrder(base, local, remote) {
   const retained = remoteOrder.filter(item => shared.has(item.key) && localKeys.has(item.key));
   const retainedKeys = new Set(retained.map(item => item.key));
   const added = new Map();
+  const inserted = new Set();
   for (const list of [remoteOrder, localOrder]) {
     let after = '';
     for (const item of list) {
       if (retainedKeys.has(item.key)) after = item.key;
-      else if (!shared.has(item.key)) {
+      else if (!shared.has(item.key) && !inserted.has(item.key)) {
+        inserted.add(item.key);
         if (!added.has(after)) added.set(after, []);
         added.get(after).push(item.id);
       }
@@ -161,7 +163,13 @@ export function applyAccountSnapshot(library, snapshot) {
 
 export function activateAccountLibrary(library, accountId) {
   const cloud = library.cloud ||= { active: '', accounts: {} };
-  if (cloud.active === accountId) return false;
+  if (cloud.active === accountId) {
+    // Desktop JSON storage may reorder object keys. Normalize once after load
+    // so comparing snapshots doesn't manufacture edits on every restart.
+    const account = cloud.accounts[accountId];
+    if (account?.base) account.base = accountSnapshot(account.base);
+    return false;
+  }
   const current = accountSnapshot(library);
   if (cloud.active) cloud.accounts[cloud.active].local = current;
   else cloud.guest = current;

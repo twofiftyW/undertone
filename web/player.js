@@ -1,3 +1,5 @@
+import { frequencies } from './equalizer.js';
+
 const PRELOAD_WINDOW_SECONDS = 20;
 
 export function isStreamingAudio(source) {
@@ -36,6 +38,55 @@ export class BrowserPlayer extends EventTarget {
 
   _emitMediaEvent(type) { this.dispatchEvent(new Event(type)); }
 
+  // Each preloaded element gets a single MediaElementSource for its lifetime.
+  setEqualizer(values) {
+    this._bands = values;
+    if (!values && !this._context) return;
+    if (!this._context) {
+      const ctx = this._context = new AudioContext();
+      this._nodes = new WeakMap();
+      this._input = ctx.createGain();
+      let tail = this._input;
+      this._filters = frequencies.map(hz => {
+        const node = ctx.createBiquadFilter();
+        node.type = 'peaking';
+        node.frequency.value = hz;
+        node.Q.value = 1;
+        tail.connect(node);
+        tail = node;
+        return node;
+      });
+      this._meter = ctx.createAnalyser();
+      this._meter.fftSize = 1024;
+      this._samples = new Float32Array(this._meter.fftSize);
+      tail.connect(this._meter);
+      this._meter.connect(ctx.destination);
+    }
+    const now = this._context.currentTime;
+    this._input.gain.setTargetAtTime(10 ** (-Math.max(0, ...(values || [])) / 20), now, .02);
+    this._filters.forEach((node, i) => node.gain.setTargetAtTime(values?.[i] || 0, now, .02));
+    if (this.src) this._connectAudio();
+  }
+
+  level() {
+    if (!this._meter) this.setEqualizer([0,0,0,0,0]);
+    this._meter.getFloatTimeDomainData(this._samples);
+    let sum = 0;
+    for (const sample of this._samples) sum += sample * sample;
+    return (sum / this._samples.length) ** (1/3);
+  }
+
+  _connectAudio() {
+    if (!this._context) return;
+    this._context.resume().catch(() => {});
+    const element = this._active;
+    if (!this._nodes.has(element)) {
+      const node = this._context.createMediaElementSource(element);
+      node.connect(this._input);
+      this._nodes.set(element, node);
+    }
+  }
+
   get src() { return this._active.src; }
   get duration() { return this._active.duration; }
   get paused() { return this._active.paused; }
@@ -51,6 +102,7 @@ export class BrowserPlayer extends EventTarget {
     const element = this._active;
     const entry = this.entry;
     this._started = false;
+    this._connectAudio();
     await element.play();
     if (this._active === element && this.entry === entry && !element.error) this._started = true;
   }
@@ -64,10 +116,12 @@ export class BrowserPlayer extends EventTarget {
   setSource(url, key) {
     this._started = false;
     this.entry = key;
+    this._active.crossOrigin = 'anonymous';
     this._active.src = url;
   }
 
   _release(element) {
+    this._nodes?.get(element)?.disconnect();
     element.pause();
     element.removeAttribute('src');
     element.load();
@@ -79,6 +133,7 @@ export class BrowserPlayer extends EventTarget {
     if (!next) return;
     const element = this._createAudio();
     element.preload = 'auto';
+    element.crossOrigin = 'anonymous';
     element.src = next.url;
     element.load();
     this._next = { key: next.key, element };
@@ -128,6 +183,11 @@ export class LinuxPlayer extends EventTarget {
     this._timer = setInterval(() => this._poll(), 150);
   }
 
+  setEqualizer(values) {
+    this._bands = values;
+    if (this._loaded) return this._send('equalizer', { bands: values });
+  }
+
   _send(operation, args = {}) {
     const call = this._chain.then(() => this.native.invoke("playback", { operation, args }));
     this._chain = call.catch(() => {});
@@ -161,6 +221,7 @@ export class LinuxPlayer extends EventTarget {
       this.duration = 0;
       this.dispatchEvent(Object.assign(new Event('trackchange'), { key: state.key }));
     }
+    this.power = state.level || 0;
     this._position = Number(state.position) || 0;
     this.outputVolume = state.outputVolume;
     this.outputMuted = state.outputMuted;
@@ -252,7 +313,7 @@ export class LinuxPlayer extends EventTarget {
     if (this._loaded !== this.src || this._ended) {
       this._loaded = this.src;
       this._ended = false;
-      this._apply(await this._send("load", { url: this.src, key: this.entry, token: version, volume: this._volume, muted: this._muted }));
+      this._apply(await this._send("load", { url: this.src, key: this.entry, bands: this._bands, token: version, volume: this._volume, muted: this._muted }));
     } else this._apply(await this._send("pause", { paused: false }));
     const deadline = Date.now() + 30000;
     while (intent === this._intent && version === this._version) {

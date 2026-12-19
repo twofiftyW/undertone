@@ -2,8 +2,8 @@
 // restored at an offset far beyond the rows initially visible on screen.
 const rowHeight = 62;
 
-export function trackWindowRange(count, top, viewport) {
-  const buffer = Math.max(32, Math.ceil(2 * viewport / rowHeight));
+export function trackWindowRange(count, top, viewport, mobile = false) {
+  const buffer = mobile ? Math.max(10, Math.ceil(viewport / rowHeight)) : Math.max(32, Math.ceil(2 * viewport / rowHeight));
   const clamp = index => Math.max(0, Math.min(count, index));
   return {
     start: clamp(Math.floor(-top / rowHeight) - buffer),
@@ -13,6 +13,7 @@ export function trackWindowRange(count, top, viewport) {
 
 export class TrackWindows {
   constructor() {
+    this.mobile = !!window.UndertoneAudio;
     this.lists = new Map();
     // WebView dispatches document scroll before animation frames. Fill the new
     // rows immediately so a fast fling cannot paint a stale window for a frame.
@@ -40,7 +41,7 @@ export class TrackWindows {
     for (const list of this.lists.values()) {
       const element = list.element;
       if (!element?.isConnected) continue;
-      const { start, end } = trackWindowRange(list.count, element.getBoundingClientRect().top, window.innerHeight);
+      const { start, end } = trackWindowRange(list.count, element.getBoundingClientRect().top, window.innerHeight, this.mobile);
       if (start === list.start && end === list.end) continue;
 
       const html = (first, last) => {

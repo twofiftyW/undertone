@@ -1,6 +1,6 @@
-node_modules/
-.tools/
-.private/
+node_modules
+.tools
+.private
 dist/
 src-tauri/target/
 src-tauri/gen/
@@ -12,4 +12,4 @@ android/build/
 android/.kotlin/
 android/local.properties
 
-music/vendor/
+music/vendor

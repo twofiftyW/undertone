@@ -126,7 +126,7 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     render({ kind: 'loading' });
   }
 
-  function render({ kind, lines, text, storageFailed }) {
+  function render({ kind, lines, text, storageFailed, provider, copyright, geniusURL, matched, needsKey }) {
     if (!isOpen()) return;
     const status = find('.lyrics-status');
     const load = find('.lyrics-load');
@@ -148,7 +148,15 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     scroller.hidden = !hasLyrics;
     scroller.tabIndex = kind === 'timed' ? -1 : 0;
     find('.lyrics-footer').hidden = !hasLyrics;
-    find('.lyrics-credit').textContent = kind === 'plain' ? tr('LRCLIB · No timestamps') : 'LRCLIB';
+    find('.lyrics-credit').textContent = [provider, copyright].filter(Boolean).join(' · ');
+    const genius = find('.genius-link');
+    genius.hidden = !geniusURL;
+    find('.lyrics-config').hidden = !geniusURL && kind !== 'error';
+    if (geniusURL) {
+      status.textContent = tr(needsKey ? 'Connect Musixmatch for in-app lyrics.' : matched ? 'Lyrics available on Genius' : 'No lyrics found for this recording.');
+      genius.dataset.url = geniusURL;
+      genius.textContent = tr(matched ? 'Open on Genius' : 'Search Genius');
+    }
 
     if (kind === 'timed') {
       const fragment = document.createDocumentFragment();
@@ -205,7 +213,7 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     if (!isOpen()) return;
     const durationChanged = duration !== length;
     length = duration;
-    seek.disabled = loading || !length;
+    if (seek.disabled !== (loading || !length)) seek.disabled = loading || !length;
     const total = formatTime(duration);
     if (durationLabel.textContent !== total) durationLabel.textContent = total;
     if (scrubbing) return;

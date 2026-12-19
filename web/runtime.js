@@ -35,6 +35,7 @@ function call(method, ...args) {
 }
 
 async function invoke(command, args, options) {
+  if (command === 'playback_check') return request(command, {});
   if (command === 'app_update') return request(command, args);
   if (command === 'get_app_icon') return call('getAppIcon');
   if (command === 'set_app_icon') return call('setAppIcon', args.id);
@@ -48,6 +49,7 @@ async function invoke(command, args, options) {
   if (command === "platform") return "android";
   if (command === 'spotify_help') return call('spotifyHelp');
   if (command === 'audius_policy') return call('audiusPolicy', args.document);
+  if (command === 'genius_page') return call('geniusPage', args.url);
   if (command === 'github_sign_in') return call('githubSignIn');
   if (['spotify_job_start', 'spotify_job_resume', 'spotify_job_pause', 'spotify_job_status', 'spotify_job_results', 'spotify_job_ack'].includes(command)) return request(command, args);
   if (['music', 'list_downloads', 'offline_file', 'download_track', 'remove_download', 'link_status', 'link_discover', 'link_phone_start', 'link_phone_status', 'link_phone_stop', 'link_pair', 'link_forget', 'link_pull'].includes(command)) return request(command, args);
