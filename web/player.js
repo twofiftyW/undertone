@@ -59,6 +59,7 @@ export class BrowserPlayer extends EventTarget {
       this._meter = ctx.createAnalyser();
       this._meter.fftSize = 1024;
       this._samples = new Float32Array(this._meter.fftSize);
+      this._envelope = new Float32Array(64);
       tail.connect(this._meter);
       this._meter.connect(ctx.destination);
     }
@@ -71,9 +72,13 @@ export class BrowserPlayer extends EventTarget {
   level() {
     if (!this._meter) this.setEqualizer([0,0,0,0,0]);
     this._meter.getFloatTimeDomainData(this._samples);
-    let sum = 0;
-    for (const sample of this._samples) sum += sample * sample;
-    return (sum / this._samples.length) ** (1/3);
+    const group = this._samples.length / this._envelope.length;
+    for (let i = 0; i < this._envelope.length; i++) {
+      let sum = 0;
+      for (let j = 0; j < group; j++) sum += this._samples[i*group+j] ** 2;
+      this._envelope[i] = Math.cbrt(sum / group) * 100;
+    }
+    return this._envelope;
   }
 
   _connectAudio() {

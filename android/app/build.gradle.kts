@@ -10,8 +10,8 @@ android {
         applicationId = "personal.undertone.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "0.1.4-beta"
+        versionCode = 25
+        versionName = "0.1.4-beta.1"
         testInstrumentationRunner = "personal.undertone.player.EngineInstrumentation"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

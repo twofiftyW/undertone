@@ -166,9 +166,9 @@ def youtube_search(query, canonical_artists, kind='video', *, report_errors=Fals
         ident = str(item.get("id") or "")
         if not VIDEO.fullmatch(ident):
             return item
-        # Spotify matching already has YouTube's title and channel on complete
-        # flat search results. Fetch oEmbed only when a credit needs filling in.
-        if kind == 'song' and report_errors and item.get('title') and item.get('channel'):
+        # Flat results usually have both credits. Avoid up to eight extra
+        # HTTP requests on every search for the same metadata.
+        if item.get('title') and (item.get('channel') or item.get('uploader')):
             return item
         def fetch():
             import requests
@@ -298,12 +298,16 @@ def dispatch(operation, args):
                 result = {'tracks': [], 'artists': [], 'albums': [], 'notice': str(error)}
             query_terms = words(query)
             relevant = any(all(term in ''.join(words(song['artist'] + ' ' + song['title'] + ' ' + song.get('album', {}).get('title', ''))) for term in query_terms) for song in result['tracks'])
+            if args.get('catalogOnly'):
+                return dict(result, needsFallback=not relevant)
             if not relevant:
                 extra = youtube_search(query, result['artists'], 'song')
                 result['tracks'] = monochrome.unique([*extra, *result['tracks']])
                 result['fallbackUsed'] = True
                 result['notice'] = 'No clear Monochrome song match. YouTube recordings added.' if extra else result.get('notice', '')
             return result
+        if args.get('catalogOnly'):
+            return cached('catalog-search-v1', query, lookup, 1800, force)
         import navidrome
         config = navidrome.settings()
         if not config:

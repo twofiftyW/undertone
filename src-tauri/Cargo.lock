@@ -4055,7 +4055,7 @@ dependencies = [
 
 [[package]]
 name = "undertone"
-version = "0.1.4-beta"
+version = "0.1.4-beta.1"
 dependencies = [
  "libc",
  "serde",
@@ -4065,6 +4065,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tempfile",
  "tokio",
+ "webkit2gtk",
  "windows",
 ]
 

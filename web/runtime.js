@@ -24,7 +24,7 @@ function bridgeRequest(send, timeout = 240000) {
 }
 
 function request(operation, args = {}) {
-  const timeout = operation === 'link_pull' ? 24 * 60 * 60 * 1000 : ['download_track', 'app_update'].includes(operation) ? 620000 : 240000;
+  const timeout = ['link_pull', 'link_push'].includes(operation) ? 24 * 60 * 60 * 1000 : ['download_track', 'app_update'].includes(operation) ? 620000 : 240000;
   return bridgeRequest(id => device.request(id, operation, JSON.stringify(args)), timeout);
 }
 
@@ -50,7 +50,7 @@ async function invoke(command, args, options) {
   if (command === 'spotify_help') return call('spotifyHelp');
   if (command === 'github_sign_in') return call('githubSignIn');
   if (['spotify_job_start', 'spotify_job_resume', 'spotify_job_pause', 'spotify_job_status', 'spotify_job_results', 'spotify_job_ack'].includes(command)) return request(command, args);
-  if (['music', 'list_downloads', 'offline_file', 'download_track', 'remove_download', 'link_status', 'link_discover', 'link_phone_start', 'link_phone_status', 'link_phone_stop', 'link_pair', 'link_forget', 'link_pull'].includes(command)) return request(command, args);
+  if (['music', 'list_downloads', 'offline_file', 'download_track', 'remove_download', 'link_status', 'link_discover', 'link_phone_start', 'link_phone_status', 'link_phone_stop', 'link_pair', 'link_forget', 'link_pull', 'link_push'].includes(command)) return request(command, args);
   if (command === 'parse_spotify') {
     const file = args instanceof Blob ? args : new Blob([args]);
     const token = call('beginImport');

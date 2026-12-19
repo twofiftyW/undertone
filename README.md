@@ -1,6 +1,6 @@
 # Undertone
 
-A personal music player for Linux, Windows, and Android. **Undertone 0.1.4-beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64.
+A personal music player for Linux, Windows, and Android. **Undertone 0.1.4.1 Beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64.
 
 Songs, artists, albums, and release tracks use Monochrome. When Monochrome has no song match, search and Spotify matching try YouTube. There is also a separate Music videos search and a “Search YouTube songs too” button. Linux playback uses mpv with its own **Undertone** mixer identity, so another mpv application’s saved mute/volume settings do not silence this app. The app follows your system’s default output. Only one Undertone instance runs in a desktop session.
 
@@ -8,7 +8,7 @@ Songs, artists, albums, and release tracks use Monochrome. When Monochrome has n
 
 - **Linux:** Extract the `linux-x86_64.tar.gz` archive, then run `./install-linux.sh` from its `linux` folder. Open Undertone Beta from your app launcher. In a source checkout, `./run.sh` opens the packaged Linux build.
 - **Windows:** Extract the entire `windows-x64.zip` archive and run `Undertone.exe` inside the Undertone folder. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is required. Python and the music engine are included.
-- **Android:** Install Undertone 0.1.4-beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
+- **Android:** Install Undertone 0.1.4.1 Beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
 
 Large collections keep their full scroll range on all three platforms. The app renders the visible tracks and nearby rows as you scroll.
 
@@ -16,9 +16,9 @@ On Android, the system Back gesture or button closes the keyboard, dialog, queue
 
 Open **Settings → Language → Русский** to switch the interface. The setting is saved on each device.
 
-Open **Settings → Appearance** to choose **Forest green**, **Midnight blue**, **AMOLED black**, or **Graphite gray**. The theme changes immediately and is saved on this device. Forest green is the default. Choose Primary or Secondary to set a custom color. Selecting a theme resets both accents. Windows and Linux also offer Liquid Glass. AMOLED black uses pure black for the main background, sidebar, and player.
+Open **Settings → Appearance** to change the primary and secondary colors. Existing background and color choices are preserved on upgrade. Windows and Linux also offer Liquid Glass. To choose a separate launcher icon, clear **Sync with theme** under **App icon**. Windows creates an Undertone Beta shortcut beside the executable.
 
-The app icon follows the theme by default. Clear **Sync with theme** under **App icon** to choose a different icon, such as a green icon with Midnight blue. Turning sync back on applies the current theme’s icon immediately. Your manual choice is available again the next time you turn sync off. On Android the icon appears in the app launcher. On Windows it appears on the window and the `Undertone Beta.lnk` shortcut beside the portable executable. On Linux it appears on the window and in the launcher after installation with `install-linux.sh`.
+This patch appears as **0.1.4.1 Beta**. The update feed and filenames use `0.1.4-beta.1` so clients running 0.1.4 Beta can discover it.
 
 Keep the entire `dist/linux/` directory together: the executable needs `music/`. System requirements are Python 3, mpv, yt-dlp, Deno, OpenSSL, iproute2, WebKitGTK 4.1, GTK 3, audio support, and the desktop’s session D-Bus. These are present on the development computer. Catalog Python dependencies are bundled.
 
@@ -77,7 +77,7 @@ Public Spotify playlist links are a best-effort alternative. Spotify may expose 
 
 ## Listening and your library
 
-Search uses Monochrome and offers YouTube results. Saved songs from retired sources keep their positions in playlists and Liked Songs. Select one to look for a playable recording.
+Search previews matching library tracks while you type. Monochrome and the optional Navidrome server return results independently. YouTube suggestions can follow when the catalog has no clear match. Saved songs from retired sources keep their positions in playlists and Liked Songs. Select one to look for a playable recording.
 
 Artist and album names open dedicated pages. Discography has album/single filters, date/name sorting, and list/grid views. Home features artists from your recent listening, with likes and follows filling available spots. It filters out recently played tracks and includes related artists when Monochrome supplies them. A new library starts with a search prompt. Artist mixes play additional tracks by the selected artist. Music videos remain separate YouTube results and play their audio through the same player. Releases with no usable artwork automatically show a four-tile cover made from their first four songs. Missing song artwork uses generated title/color tiles; playlist covers use the same approach.
 
@@ -102,6 +102,10 @@ Choose **Lyrics** in the player to open the full-screen lyrics view. The current
 Tap the artwork to expand Now playing. The song cover supplies the colors. On phones, use Lyrics to switch between artwork and lyrics. The visualizer reflects live output. Android requires audio permission for the Visualizer effect. Tap to enable it for the player session. Undertone does not record microphone audio.
 
 Open **Settings → Playback** for a five-band equalizer, presets, or a custom curve. Android maps the curve to the hardware bands provided by the device.
+
+**Settings → Playback → Lyrics settings** adjusts highlighting and scroll timing on this device. The initial setting displays lyrics one second earlier. Select **Original timing** to follow the recording’s timestamps without a shift. This setting also applies to previously cached lyrics.
+
+Animations follow the display callbacks supplied by the system WebView. The refresh rate can be lower than the monitor’s rate on some systems.
 
 Timed lyrics use Better Lyrics (TTML), then QQ via Better Lyrics, then LRCLIB. The player highlights syllables or words when timestamps are available and follows whole lines for LRC. Open Lyrics while online to cache successful results locally for offline playback. Existing saved lyrics stay readable.
 
@@ -134,16 +138,16 @@ Optional checks include `cargo test --manifest-path src-tauri/Cargo.toml --lib`,
 
 Transfer the APK from the release to your phone by USB or your usual file-sharing method, open it in the phone’s file manager, and allow installation from that app if Android asks. The app includes the music engine for Monochrome search, artist pages, playback, Spotify export import, and offline downloads. Background audio uses Android’s media service and lock-screen controls.
 
-To copy your PC library:
+To copy your library between Android and a PC, update both devices and follow these steps.
 
 1. Put phone and PC on the **same Wi-Fi**. Keep both apps open while copying.
 2. On your phone, open **Settings → Devices**. Keep this section open while discovering a PC or receiving an invitation.
 3. On Linux or Windows, open **Settings → Devices → Enable phone connection**. You can send an invitation to the phone from that screen.
 4. On your phone, select the PC and tap **Confirm on this phone**. On the PC, check the phone name and address, then click **Confirm on this PC**. If discovery is unavailable, enter the address displayed on the PC.
-5. Tap **Copy from PC**. Leave **Copy saved audio for offline listening** checked to copy completed downloads and imported files, or uncheck it to copy playlists and metadata only.
-6. The phone remembers its paired PC and can play copied audio offline. To refresh later, enable the PC connection and tap **Copy from PC** again. To switch computers, select another PC in Settings and confirm on both devices.
+5. On Android, choose **Copy to PC** or **Copy from PC**. Leave **Copy saved audio for offline listening** checked for completed downloads and imported audio files, or uncheck it for metadata only.
+6. Keep both apps open until the receiving device saves the library. Later, enable the connection on the PC and choose a direction on the paired phone again.
 
-Copying adds PC Liked Songs and updates copies of the PC playlists while keeping phone-only collections. Repeated entries and track order remain intact. Songs only liked or put in a playlist on the PC are metadata until downloaded; complete downloads and imported audio are the files copied. Matching completed audio files are skipped on repeat copies. Transfers are size- and SHA-256-checked before an atomic rename. An interrupted copy preserves previous files and the phone library; retry to continue with already completed files skipped. This is a manual one-way PC-to-phone copy, not cloud or two-way live sync.
+Copying merges likes, imports and followed artists. Copied playlists keep their order and repeated songs. Sending a playlist back adds new songs to the original and keeps its existing order. A copy does not propagate deletions to the original. Matching files are skipped on repeat transfers. The receiver checks the size and SHA-256 digest before publishing a completed file. You can retry interrupted transfers.
 
 While the PC connection is enabled, Undertone answers local discovery requests on UDP **47832** with the computer name. Android answers searches and receives invitations on UDP **47833** while its connection dialog is visible. The PC receives search replies on UDP **47834**. Accepting an invitation selects a PC in the pairing form. A pairing request expires after 90 seconds. The first connection pins the selected PC’s TLS certificate. The phone receives its access credential only after both devices confirm. Library transfers use pinned TLS on TCP **47832**. Closing Undertone on the PC stops sharing until you enable it again. **Forget paired phones** revokes PC access. **Forget PC** on Android removes its saved link.
 
@@ -153,6 +157,6 @@ To build the Android release, run `python3 scripts/android_setup.py` once. Set `
 
 ## Build Windows
 
-On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.1.4-beta-windows-x64.zip`.
+On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.1.4-beta.1-windows-x64.zip`.
 
 The expected Android signing certificate SHA-256 is `ea5712d23e62568ceb43333a670275ed50777187fc7c52ce89ad4b8a516b2dfb`. The build helper also reads the original keystore from `.private/android-signing.p12` and the password from `.private/android-signing-password`. Git ignores the `.private` directory. Restrict access to it to the Windows account or Unix user that signs the release. User libraries and downloaded music are stored separately from the app.

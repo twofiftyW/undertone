@@ -239,7 +239,7 @@ class DeviceBridge(private val context: Context, private val callback: (String, 
             phoneDiscovery.request(operation, args) { response -> callback(id, response) }
             return
         }
-        if (operation !in setOf("music", "list_downloads", "offline_file", "download_track", "remove_download", "parse_spotify", "link_status", "link_discover", "link_pair", "link_forget", "link_pull")) return
+        if (operation !in setOf("music", "list_downloads", "offline_file", "download_track", "remove_download", "parse_spotify", "link_status", "link_discover", "link_pair", "link_forget", "link_pull", "link_push")) return
         workers.execute {
             val response = try { Engine.reply(context, operation, when (operation) {
                 "link_discover" -> discoveryArgs()

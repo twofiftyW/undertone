@@ -109,12 +109,13 @@ def dispatch(operation, args):
         (ROOT / 'pc-link.json').unlink(missing_ok=True)
         (ROOT / 'link-progress.json').unlink(missing_ok=True)
         return True
-    if operation == 'link_pull':
+    if operation in ('link_pull', 'link_push'):
         def progress(done, total, name):
             device_sync.atomic_json(ROOT / 'link-progress.json', {'running': True, 'done': done, 'total': total})
         progress(0, 0, '')
         try:
-            return device_sync.pull(ROOT, args.get('audio', True) is not False, progress)
+            transfer = device_sync.push if operation == 'link_push' else device_sync.pull
+            return transfer(ROOT, args.get('audio', True) is not False, progress)
         finally:
             device_sync.atomic_json(ROOT / 'link-progress.json', {'running': False})
     raise ValueError('Unknown phone request')

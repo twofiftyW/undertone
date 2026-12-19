@@ -1,4 +1,4 @@
-"""An opt-in, pinned-TLS LAN copy of the PC library. No cloud account or uploads."""
+"""Opt-in library transfers between a phone and PC over pinned TLS on the LAN."""
 from __future__ import annotations
 import copy
 from collections import deque
@@ -45,7 +45,7 @@ def digest(path):
 def atomic_json(path, data):
     path = Path(path)
     temporary = path.with_suffix('.tmp')
-    with temporary.open('w') as out:
+    with temporary.open('w', encoding='utf-8') as out:
         os.chmod(temporary, 0o600)
         json.dump(data, out, ensure_ascii=False)
         out.flush()
@@ -261,12 +261,28 @@ def invite_phone(address, phone_id, timeout=1.2):
     raise ValueError('The phone did not respond. Open Connect PC on the phone and search again.')
 
 
-def manifest(root, device_id):
+def audio_names(track):
+    folder = 'audio' if track.get('source') == 'local' else 'downloads'
+    if folder == 'audio':
+        name = str(track.get('fileId') or '')
+        names = [name] if LOCAL_NAME.fullmatch(name) else []
+    elif track.get('source') == 'monochrome' and re.fullmatch(r'\d{17,20}', str(track.get('remoteId') or '')):
+        names = [str(track['remoteId']) + '.flac']
+    elif track.get('source') == 'navidrome' and re.fullmatch(r'[A-Za-z0-9_-]{1,96}', str(track.get('remoteId') or '')):
+        names = ['nav-' + track['remoteId'] + '.' + ext for ext in ('flac','mp3','m4a','ogg','opus','webm','wav')]
+    elif track.get('source') == 'youtube' and re.fullmatch(r'[A-Za-z0-9_-]{11}', str(track.get('remoteId') or '')):
+        names = ['youtube-' + track['remoteId'] + '.' + ext for ext in ('m4a', 'webm', 'opus', 'mp3', 'ogg')]
+    else:
+        names = []
+    return [(folder, name) for name in names]
+
+
+def manifest(root, device_id, include_audio=True):
     root = Path(root).resolve()
     library_path = root / 'library.json'
     if library_path.stat().st_size > MAX_LIBRARY:
         raise ValueError('The PC library is too large to copy.')
-    library = json.loads(library_path.read_text())
+    library = json.loads(library_path.read_text(encoding='utf-8'))
     if library.get('version') != 1 or not isinstance(library.get('tracks'), dict):
         raise ValueError('The PC library could not be read.')
     library = copy.deepcopy(library)
@@ -276,19 +292,9 @@ def manifest(root, device_id):
     for track_id, track in library['tracks'].items():
         track.pop('nativePath', None)
         track.pop('uri', None)
-        folder = 'audio' if track.get('source') == 'local' else 'downloads'
-        if folder == 'audio':
-            name = str(track.get('fileId') or '')
-            names = [name] if LOCAL_NAME.fullmatch(name) else []
-        elif track.get('source') == 'monochrome' and re.fullmatch(r'\d{17,20}', str(track.get('remoteId') or '')):
-            names = [str(track['remoteId']) + '.flac']
-        elif track.get('source') == 'navidrome' and re.fullmatch(r'[A-Za-z0-9_-]{1,96}', str(track.get('remoteId') or '')):
-            names = ['nav-' + track['remoteId'] + '.' + ext for ext in ('flac','mp3','m4a','ogg','opus','webm','wav')]
-        elif track.get('source') == 'youtube' and re.fullmatch(r'[A-Za-z0-9_-]{11}', str(track.get('remoteId') or '')):
-            names = ['youtube-' + track['remoteId'] + '.' + ext for ext in ('m4a', 'webm', 'opus', 'mp3', 'ogg')]
-        else:
-            names = []
-        for name in names:
+        if not include_audio:
+            continue
+        for folder, name in audio_names(track):
             path = root / folder / name
             if not path.is_file() or path.is_symlink() or path.resolve().parent != root / folder or not 0 < path.stat().st_size <= MAX_AUDIO:
                 continue
@@ -297,6 +303,146 @@ def manifest(root, device_id):
             break
     library.pop('pcLink', None)
     return {'version': 1, 'deviceId': device_id, 'library': library, 'files': files, 'bytes': sum(f['bytes'] for f in files)}
+
+
+def phone_manifest(root, include_audio):
+    identity = root / 'link-identity.json'
+    if not identity.exists():
+        atomic_json(identity, secrets.token_hex(16))
+    data = manifest(root, json.loads(identity.read_text()), include_audio)
+    return data
+
+
+def incoming_library(root, data):
+    """Validate metadata independently of the phone. Rebuild paths on the PC."""
+    library = data['library']
+    tracks = library['tracks']
+    files = data['files']
+    if (data.get('version') != 1 or library.get('version') != 1 or not isinstance(tracks, dict)
+            or not re.fullmatch('[a-f0-9]{32}', data['deviceId'])
+            or not isinstance(files, list) or len(files) > 20000):
+        raise ValueError('Unsupported phone library.')
+    for key in ('liked', 'imports', 'playlists', 'followedArtists'):
+        if not isinstance(library.get(key, []), list):
+            raise ValueError('Invalid phone library.')
+    def check_ids(ids):
+        if not isinstance(ids, list) or any(not isinstance(i, str) or i not in tracks for i in ids):
+            raise ValueError('Invalid song list.')
+    check_ids(library['liked'])
+    check_ids(library['imports'])
+    for playlist in library['playlists']:
+        if not isinstance(playlist['name'], str) or not isinstance(playlist['id'], str):
+            raise ValueError('Invalid playlist.')
+        check_ids(playlist['trackIds'])
+    if any(not isinstance(artist, dict) or not isinstance(artist.get('name'), str) for artist in library.get('followedArtists', [])):
+        raise ValueError('Invalid artist list.')
+    library['downloads'] = {}
+    library.pop('cloud', None)
+    for ident, track in tracks.items():
+        if (ident in ('__proto__', 'constructor', 'prototype') or track['id'] != ident
+                or not isinstance(track.get('title'), str)):
+            raise ValueError('Invalid song.')
+        track.pop('nativePath', None)
+        track.pop('uri', None)
+        if 'fileId' in track and not LOCAL_NAME.fullmatch(str(track['fileId'])):
+            track.pop('fileId')
+    missing = {}
+    for entry in files:
+        name, folder, size = entry['name'], entry['folder'], entry['bytes']
+        track = tracks[entry['trackId']]
+        key = hashlib.sha256((folder + '/' + name).encode()).hexdigest()
+        if (key != entry['key'] or not isinstance(size, int) or not 0 < size <= MAX_AUDIO
+                or not re.fullmatch('[a-f0-9]{64}', entry['sha256'])
+                or (folder, name) not in audio_names(track)):
+            raise ValueError('Invalid phone audio information.')
+        directory = root / folder
+        directory.mkdir(exist_ok=True)
+        dest = directory / name
+        if directory.resolve() != directory or dest.is_symlink():
+            raise ValueError('Invalid audio destination.')
+        if folder == 'audio':
+            if name.split('.')[0] != entry['sha256'] or dest.suffix not in LOCAL_EXTENSIONS:
+                raise ValueError('Invalid local recording.')
+            track['nativePath'] = str(dest)
+        else:
+            library['downloads'][entry['trackId']] = {'nativePath': str(dest), 'bytes': size}
+        if dest.exists():
+            if dest.stat().st_size != size or digest(dest) != entry['sha256']:
+                raise ValueError('A different recording already exists on the PC. Retry without saved audio.')
+        else:
+            missing[key] = (dest, size, entry['sha256'])
+    if sum(item[1] for item in missing.values()) + 40 * 1024 * 1024 > shutil.disk_usage(root).free:
+        raise ValueError('The PC needs more free space. Retry without saved audio.')
+    return missing
+
+
+LOCAL_EXTENSIONS = {'.mp3', '.wav', '.flac', '.ogg', '.opus', '.m4a', '.webm', '.aac', '.mp4', '.oga', '.aiff', '.aif', '.wma', '.audio'}
+
+
+def receive_audio(stream, dest, length, expected):
+    import tempfile
+    partial = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as out:
+            partial = Path(out.name)
+            hasher = hashlib.sha256()
+            remaining = length
+            while remaining:
+                chunk = stream.read(min(128 * 1024, remaining))
+                if not chunk:
+                    raise ValueError('Audio transfer interrupted.')
+                out.write(chunk)
+                hasher.update(chunk)
+                remaining -= len(chunk)
+            out.flush()
+            os.fsync(out.fileno())
+        if hasher.hexdigest() != expected:
+            raise ValueError('The audio checksum did not match.')
+        # Publish only a complete file and never replace a concurrent PC download.
+        os.link(partial, dest)
+    finally:
+        if partial:
+            partial.unlink(missing_ok=True)
+
+
+def push(root, include_audio=True, progress=None):
+    root = Path(root).resolve()
+    link = json.loads((root / 'pc-link.json').read_text())
+    def post(path, body):
+        client, response, _ = connection(link['address'], link['fingerprint'], link['token'], path, body)
+        try:
+            return json.loads(response.read(2 * 1024 * 1024))
+        finally:
+            client.close()
+    data = phone_manifest(root, include_audio)
+    try:
+        plan = post('/push', data)
+    except ValueError as error:
+        if str(error) == 'Not found':
+            raise ValueError('Update Undertone on the PC to receive songs.') from error
+        raise
+    batch = plan['id']
+    if not re.fullmatch('[a-f0-9]{32}', batch):
+        raise ValueError('Invalid PC transfer ID.')
+    wanted = set(plan['missing'])
+    copied = 0
+    for entry in data['files']:
+        key = entry['key']
+        if key not in wanted:
+            continue
+        if progress:
+            progress(copied, len(plan['missing']), entry['name'])
+        directory = root / entry['folder']
+        path = directory / entry['name']
+        if path.is_symlink() or path.resolve().parent != directory or path.stat().st_size != entry['bytes']:
+            raise ValueError('This recording changed during transfer.')
+        with path.open('rb') as audio:
+            post('/push/' + batch + '/' + key, audio)
+        wanted.remove(key)
+        copied += 1
+    post('/push/' + batch + '/finish', {})
+    return {'copied': copied, 'playlists': len(data['library']['playlists'])}
+
 
 
 def certificate(root):
@@ -345,6 +491,8 @@ class LibraryServer(ThreadingHTTPServer):
         self.pairings = {}
         self.publish_pairings()
         self.allowed_files = {}
+        self.transfer_lock = threading.Lock()
+        self.transfer = None
         self.last_client = ''
         super().__init__((host, port), Handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -474,7 +622,58 @@ class Handler(BaseHTTPRequestHandler):
         hashed = hashlib.sha256(token.encode()).hexdigest()
         return lan_address(self.client_address[0]) and any(hmac.compare_digest(hashed, item['hash']) for item in self.server.devices['tokens'])
 
+    def upload(self):
+        if not self.authorized():
+            self.reply(401, {'error': 'Pair this phone with Undertone on your PC first.'})
+            return
+        try:
+            with self.server.transfer_lock:
+                result = self.accept_upload()
+            self.reply(200, result)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+            self.reply(400, {'error': str(exc) if isinstance(exc, ValueError) else 'Could not receive the phone library.'})
+
+    def accept_upload(self):
+        server = self.server
+        inbox = server.root / 'link' / 'incoming.json'
+        if inbox.exists():
+            raise ValueError('Open Devices on the PC to finish the previous copy.')
+        owner = hashlib.sha256(self.headers['Authorization'].encode()).digest()
+        length = int(self.headers.get('Content-Length', 0))
+        batch = server.transfer
+        if self.path == '/push':
+            if not 0 < length <= MAX_LIBRARY:
+                raise ValueError('Invalid phone library size.')
+            if batch and batch['owner'] != owner and batch['expires'] > time.monotonic():
+                raise ValueError('Another phone is copying songs.')
+            data = json.loads(self.rfile.read(length))
+            missing = incoming_library(server.root, data)
+            ident = secrets.token_hex(16)
+            server.transfer = dict(id=ident, owner=owner, missing=missing, expires=time.monotonic()+300,
+                                   payload=dict(id=ident, library=data['library'], deviceId=data['deviceId'],
+                                                copied=len(missing), recipient=server.devices['deviceId']))
+            return {'id': ident, 'missing': list(missing)}
+        if not batch or batch['owner'] != owner or not self.path.startswith('/push/' + batch['id'] + '/'):
+            raise ValueError('Start the copy again.')
+        key = self.path.rsplit('/', 1)[-1]
+        if key == 'finish':
+            if batch['missing'] or length != 2 or self.rfile.read(2) != b'{}':
+                raise ValueError('Incomplete phone transfer.')
+            atomic_json(inbox, batch['payload'])
+            server.transfer = None
+        else:
+            dest, size, expected = batch['missing'][key]
+            if length != size:
+                raise ValueError('Unexpected audio size.')
+            receive_audio(self.rfile, dest, length, expected)
+            del batch['missing'][key]
+            batch['expires'] = time.monotonic() + 300
+        return {'ok': True}
+
     def do_POST(self):
+        if self.path == '/push' or self.path.startswith('/push/'):
+            self.upload()
+            return
         if self.path not in ('/pair/request', '/pair/result') or not lan_address(self.client_address[0]):
             self.reply(404, {'error': 'Not found'})
             return
@@ -541,8 +740,12 @@ def connection(address, pin=None, token='', path='/library', body=None):
         fingerprint = hashlib.sha256(client.sock.getpeercert(binary_form=True)).hexdigest()
         if pin is not None and not hmac.compare_digest(fingerprint, pin):
             raise ValueError('The PC identity changed. Select the PC again.')
-        payload = json.dumps(body).encode() if body is not None else None
-        headers = {'Content-Type': 'application/json'}
+        if hasattr(body, 'read'):
+            payload = body
+            headers = {'Content-Type': 'application/octet-stream', 'Content-Length': str(os.fstat(body.fileno()).st_size)}
+        else:
+            payload = json.dumps(body, ensure_ascii=False).encode() if body is not None else None
+            headers = {'Content-Type': 'application/json'}
         if token:
             headers['Authorization'] = 'Bearer ' + token
         client.request('POST' if body is not None else 'GET', path, payload, headers)
@@ -641,7 +844,9 @@ def pull(root, include_audio=True, progress=None):
                 track['nativePath'] = str(destination)
             else:
                 library['downloads'][entry['trackId']] = {'nativePath': str(destination), 'bytes': entry['bytes']}
-    return {'library': library, 'deviceId': data['deviceId'], 'copied': copied, 'files': len(data['files'])}
+    identity = root / 'link-identity.json'
+    recipient = json.loads(identity.read_text()) if identity.exists() else None
+    return {'library': library, 'deviceId': data['deviceId'], 'recipient': recipient, 'copied': copied, 'files': len(data['files'])}
 
 
 def serve(root):

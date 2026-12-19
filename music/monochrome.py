@@ -38,7 +38,7 @@ def request(path, **params):
         if client is not requests:
             # Reuse the transport without carrying cookies between catalog queries.
             client.cookies.clear()
-        response = client.get(BASE + path, params=params, timeout=(6, 22))
+        response = client.get(BASE + path, params=params, timeout=(3, 5) if path == "/search" else (6, 22))
         if response.status_code in {401, 403}:
             raise ValueError('Monochrome is restricting this request. Please try again later.')
         if response.status_code == 429:
