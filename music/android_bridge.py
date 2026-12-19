@@ -6,7 +6,7 @@ import re
 
 ROOT = None
 IMPORTS = None
-OPERATIONS = {'search', 'fallback', 'videos', 'artist', 'discography', 'album', 'recommendations', 'resolve', 'home', 'match', 'spotify_url', 'lyrics', 'audius_search', 'playback_session'}
+OPERATIONS = {'search', 'fallback', 'videos', 'artist', 'discography', 'album', 'recommendations', 'resolve', 'home', 'match', 'spotify_url', 'lyrics', 'navidrome', 'playback_session'}
 
 
 def configure(files, cache):
@@ -26,6 +26,9 @@ def offline_files():
     for path in directory.iterdir():
         entry = offline.completed_audio(path)
         if not entry:
+            continue
+        if path.stem.startswith('nav-'):
+            result['navidrome:' + path.stem[4:]] = entry
             continue
         ident = 'youtube:' + path.stem.removeprefix('youtube-') if path.name.startswith('youtube-') else 'monochrome:' + path.stem
         result[ident] = entry
@@ -56,10 +59,8 @@ def dispatch(operation, args):
         return True
     if operation == 'resolve_track':
         track = args['track']
-        if args.get('offlineOnly') and track.get('source') == 'audius':
+        if track.get('source') not in ('local', 'monochrome', 'youtube', 'navidrome'):
             return {'url': None}
-        if track.get('source') == 'audius' and re.fullmatch(r'[A-Za-z0-9]{1,100}', str(track.get('remoteId') or '')):
-            return {'url': 'https://discoveryprovider.audius.co/v1/tracks/' + track['remoteId'] + '/stream?app_name=UndertonePersonal'}
         if track.get('source') == 'local':
             file_id = str(track.get('fileId') or '')
             if not device_sync.LOCAL_NAME.fullmatch(file_id):
@@ -73,6 +74,10 @@ def dispatch(operation, args):
             return {'url': saved['nativePath'], 'offline': True}
         if args.get('offlineOnly'):
             return {'url': None}
+        if track.get('source') == 'monochrome':
+            import navidrome
+            if result := navidrome.resolve(track):
+                return result
         return backend.dispatch('resolve', {'id': track.get('remoteId'), 'source': track.get('source'), 'track': track})
     if operation == 'parse_spotify':
         token = args.get('token', '')

@@ -1,4 +1,4 @@
-"""Build Undertone Alpha with the original Undertone signing identity."""
+"""Build Undertone Beta with the original Undertone signing identity."""
 import hashlib
 import json
 import os

@@ -1,0 +1,206 @@
+"""Private OpenSubsonic client. Only the native engine handles the server key."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+from urllib.parse import urlsplit
+
+import requests
+
+import offline
+
+ID = re.compile(r'[A-Za-z0-9_-]{1,96}\Z')
+FORMATS = ('flac', 'mp3', 'm4a', 'ogg', 'opus', 'webm', 'wav')
+CONNECTION = 'Could not reach Navidrome. Check the server address and API key.'
+
+
+def root():
+    return Path(os.environ['UNDERTONE_DOWNLOAD_DIR'])
+
+
+def settings():
+    directory = os.environ.get('UNDERTONE_DOWNLOAD_DIR')
+    if not directory:
+        return None
+    try:
+        config = json.loads((root().parent / 'navidrome.json').read_text())
+        if config.get('server') and config.get('key'):
+            return config
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
+def call(config, method, **params):
+    # Form POST keeps the key out of artwork, stream URLs, queues and logs.
+    try:
+        with requests.post(config['server'] + '/rest/' + method + '.view',
+                           data=dict(params, apiKey=config['key'], v='1.16.1', c='Undertone', f='json'),
+                           stream=True, timeout=(3, 5), allow_redirects=False) as response:
+            if response.status_code != 200:
+                raise ValueError(CONNECTION)
+            body = bytearray()
+            for chunk in response.iter_content(65536):
+                body.extend(chunk)
+                if len(body) > 4 * 1024 * 1024:
+                    raise ValueError(CONNECTION)
+            result = json.loads(body)['subsonic-response']
+            if result.get('status') == 'ok':
+                return result
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    raise ValueError(CONNECTION)
+
+
+def configure(args):
+    path = root().parent / 'navidrome.json'
+    if args.get('disconnect'):
+        path.unlink(missing_ok=True)
+    if args.get('connect'):
+        server = str(args.get('server') or '').strip().rstrip('/')
+        parsed = urlsplit(server)
+        if (not parsed.hostname or parsed.query or parsed.fragment or parsed.username is not None
+                or '\\' in server or len(server) > 500 or
+                not (parsed.scheme == 'https' or parsed.scheme == 'http'
+                     and parsed.hostname in ('localhost', '127.0.0.1', '::1'))):
+            raise ValueError('Use an HTTPS server URL or localhost.')
+        config = {'server': server, 'key': str(args.get('key') or '').strip()}
+        if not config['key'] or len(config['key']) > 256:
+            raise ValueError(CONNECTION)
+        call(config, 'ping')
+        from lyrics import atomic_write
+        atomic_write(path, config)
+    config = settings()
+    return {'server': config['server'] if config else ''}
+
+
+def songs(config, query):
+    data = call(config, 'search3', query=query, artistCount=0, albumCount=0, songCount=60)
+    for row in (data.get('searchResult3') or {}).get('song') or []:
+        ident = str(row.get('id') or '')
+        if not ID.fullmatch(ident) or not row.get('title') or row.get('isDir'):
+            continue
+        artist = row.get('artist') or 'Unknown artist'
+        isrc = row.get('isrc') or ''
+        yield dict(id='navidrome:' + ident, source='navidrome', kind='song', remoteId=ident,
+                   title=row['title'], artist=artist, artists=[dict(id='', name=artist)],
+                   album=dict(id='', title=row.get('album') or ''), artwork='',
+                   explicit=row.get('explicitStatus') == 'explicit',
+                   duration=int(row.get('duration') or 0), isrc=isrc[0] if isinstance(isrc, list) else isrc)
+
+
+def normalized(text):
+    return ' '.join(re.findall(r'\w+', str(text).casefold()))
+
+
+def match(config, track):
+    title = normalized(track.get('title') or '')
+    artist = normalized(track.get('artist') or '')
+    if not title or not artist:
+        return
+    for song in songs(config, track['title'][:240]):
+        if song['isrc'] and track.get('isrc'):
+            if song['isrc'].casefold() == track['isrc'].casefold():
+                return song
+            continue
+        if (normalized(song['title']) == title and normalized(song['artist']) == artist
+                and song['duration'] and track.get('duration')
+                and abs(song['duration'] - float(track['duration'])) <= 2
+                and (not track.get('explicit') or song['explicit'])):
+            return song
+
+
+def audio(config, ident, save=False):
+    if not ID.fullmatch(ident):
+        raise ValueError('Invalid Navidrome track.')
+    if existing := offline.find_download(root(), ident, 'navidrome'):
+        return existing
+    # Stage authenticated audio privately for native seeking and playback. Only
+    # explicit downloads go into the offline library. Keep a small playback cache.
+    scope = hashlib.sha256((config['server'] + config['key']).encode()).hexdigest()[:20]
+    cache = root() / '.server-cache' / scope
+    cache.mkdir(parents=True, exist_ok=True)
+    if not save:
+        if cached := offline.find_download(cache, ident, 'navidrome'):
+            return cached
+    directory = root() if save else cache
+    method = 'download' if save else 'stream'
+    partial = None
+    try:
+        with requests.post(config['server'] + '/rest/' + method + '.view',
+                           data=dict(apiKey=config['key'], v='1.16.1', c='Undertone', f='json',
+                                     id=ident, format='raw'), stream=True, timeout=(4, 20),
+                           allow_redirects=False) as response:
+            if response.status_code != 200:
+                raise ValueError(CONNECTION)
+            limit = min(offline.MAX_AUDIO, shutil.disk_usage(directory).free - offline.RESERVE)
+            expected = int(response.headers.get('Content-Length') or 0)
+            if expected > limit:
+                raise ValueError('Not enough space or track too large.')
+            with tempfile.NamedTemporaryFile(dir=directory, delete=False) as out:
+                partial = Path(out.name)
+                for chunk in response.iter_content(131072):
+                    if out.tell() + len(chunk) > limit:
+                        raise ValueError('Not enough space or track too large.')
+                    out.write(chunk)
+                size = out.tell()
+            if size < 9 or (expected and size != expected):
+                raise ValueError(CONNECTION)
+            with partial.open('rb') as stream:
+                header = stream.read(16)
+            ext = next((ext for ext in FORMATS if offline.valid_header(header, '.' + ext)), None)
+            if not ext:
+                raise ValueError('Unsupported Navidrome audio format.')
+            dest = directory / ('nav-' + ident + '.' + ext)
+            partial.replace(dest)
+        if not save:
+            # Concurrent playback and preloading can both finish in this directory.
+            try:
+                stale = sorted(cache.glob('nav-*'), key=lambda p: p.stat().st_mtime, reverse=True)[4:]
+            except OSError:
+                stale = []
+            for old in stale:
+                try:
+                    old.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return {'nativePath': str(dest), 'bytes': size}
+    except (requests.RequestException, OSError):
+        raise ValueError(CONNECTION) from None
+    finally:
+        if partial:
+            partial.unlink(missing_ok=True)
+
+
+def cover(ident):
+    config = settings()
+    if not config or not ID.fullmatch(ident):
+        return None
+    with requests.post(config['server'] + '/rest/getCoverArt.view',
+                       data=dict(apiKey=config['key'], v='1.16.1', c='Undertone', id=ident, size=480),
+                       timeout=(3, 5), stream=True, allow_redirects=False) as response:
+        mime = response.headers.get('Content-Type', '').split(';')[0]
+        if response.status_code == 200 and mime in ('image/jpeg', 'image/png', 'image/webp'):
+            data = response.raw.read(384001)
+            if len(data) <= 384000:
+                return 'data:' + mime + ';base64,' + base64.b64encode(data).decode('ascii')
+
+
+def resolve(track):
+    config = settings()
+    direct = track.get('source') == 'navidrome'
+    if config:
+        try:
+            song = track if direct else match(config, track)
+            if song:
+                file = audio(config, song['remoteId'])
+                return dict(url=file['nativePath'], offline=True, duration=song.get('duration'))
+        except (ValueError, KeyError, TypeError, AttributeError, OSError):
+            if direct:
+                raise ValueError(CONNECTION) from None
+    if direct:
+        raise ValueError('Connect Navidrome in Playback settings.')
+    return None

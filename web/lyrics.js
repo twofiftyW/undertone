@@ -59,14 +59,19 @@ export function activeLyricIndex(lines, seconds) {
 
 function lyricContent(record) {
   if (record.instrumental) return { kind: 'instrumental' };
+  if (Array.isArray(record.timedLines)) {
+    const timed = record.timedLines.filter(row => Number.isFinite(row?.time) && typeof row.text === 'string'
+      && Array.isArray(row.words) && row.words.every(part => Array.isArray(part) &&
+        Number.isFinite(part[0]) && Number.isFinite(part[1]) && part[1] > part[0] && typeof part[2] === 'string'));
+    if (timed.length) return { kind: 'timed', lines: timed };
+  }
   const lines = parseLrc(record.syncedLyrics);
   if (lines.some(line => line.text)) return { kind: 'timed', lines };
   const text = typeof record.plainLyrics === 'string' ? record.plainLyrics.replace(/\r\n?/g, '\n').trim() : '';
   return text ? { kind: 'plain', text } : { kind: 'missing' };
 }
 
-// The music backend keeps successful lookups on disk, including on iOS where
-// the local web origin can change. A cache-only read never initiates a lookup.
+// A cache-only read never initiates a lookup.
 export function createLyricsLoader(fetchLyrics) {
   const pending = new Map();
   return async function load(track, { cacheOnly = false, refreshSync = false } = {}) {
@@ -78,11 +83,16 @@ export function createLyricsLoader(fetchLyrics) {
       const request = Promise.resolve().then(() => fetchLyrics({ ...query, key, cacheOnly, refreshSync })).then(record => {
         if (!record) return cacheOnly ? null : { kind: 'missing' };
         const content = lyricContent(record);
-        if (record.geniusURL) Object.assign(content, record);
+        if (record.geniusURL && content.kind === 'missing') {
+          content.geniusURL = record.geniusURL;
+          content.matched = record.matched;
+          content.reason = record.reason;
+          if (record.reason === 'error') content.kind = 'error';
+        }
         if (record.provider) content.provider = record.provider;
         if (record.copyright) content.copyright = record.copyright;
         if (record.storageFailed) content.storageFailed = true;
-        if (record.refreshSync && content.kind === 'plain') content.refreshSync = true;
+        if (record.refreshSync && ['timed', 'plain'].includes(content.kind)) content.refreshSync = true;
         return content;
       }).finally(() => pending.delete(operation));
       pending.set(operation, request);
@@ -93,12 +103,13 @@ export function createLyricsLoader(fetchLyrics) {
 
 // The open reader follows playback. Switching songs or reopening the reader
 // supersedes outstanding responses without interrupting the audio player.
-export function createLyricsSession(load, view) {
+export function createLyricsSession(load, view, saveText) {
+  const confirmed = new Map();
   let trackKey = '', request = 0, lines = null, position = 0;
 
   function sync(seconds) {
     position = Number.isFinite(seconds) ? seconds : 0;
-    if (lines && view.isOpen()) view.highlight(activeLyricIndex(lines, position));
+    if (lines && view.isOpen()) view.highlight(activeLyricIndex(lines, position), position);
   }
 
   async function open(track) {
@@ -107,12 +118,13 @@ export function createLyricsSession(load, view) {
     lines = null;
     view.show(track);
     let result;
-    try { result = await load(track); }
+    try { result = confirmed.get(trackKey) || await load(track); }
     catch { result = { kind: 'error' }; }
     if (ticket !== request || !view.isOpen()) return;
     view.render(result);
     if (result.refreshSync && globalThis.navigator?.onLine !== false) {
-      // Let the reader use the saved verses while looking for timestamps.
+      // Keep older saved lyrics usable while looking for finer timing.
+      if (result.kind === 'timed') { lines = result.lines; sync(position); }
       try { result = await load(track, { refreshSync: true }); }
       catch { return; }
       if (ticket !== request || !view.isOpen() || result?.kind !== 'timed') return;
@@ -122,6 +134,21 @@ export function createLyricsSession(load, view) {
       lines = result.lines;
       sync(position);
     }
+  }
+
+  async function readGenius(openPage, track) {
+    const ticket = request;
+    const text = await openPage();
+    if (ticket !== request || !view.isOpen() || typeof text !== 'string' || !text.trim()) return;
+    const result = { kind: 'plain', provider: 'Genius', text };
+    if (saveText && track) {
+      try { result.storageFailed = (await saveText({ ...lyricsQuery(track), key: trackKey, confirmedText: text }))?.storageFailed; }
+      catch { result.storageFailed = true; }
+      if (ticket !== request || !view.isOpen()) return;
+    }
+    confirmed.set(trackKey, result);
+    if (confirmed.size > 24) confirmed.delete(confirmed.keys().next().value);
+    view.render(result);
   }
 
   function trackChanged(track) {
@@ -136,5 +163,5 @@ export function createLyricsSession(load, view) {
     view.close();
   }
 
-  return { open, trackChanged, sync, get position() { return position; } };
+  return { open, readGenius, trackChanged, sync, get position() { return position; } };
 }

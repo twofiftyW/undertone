@@ -17,10 +17,12 @@ YOUTUBE_FORMATS = ('m4a', 'mp3', 'ogg', 'opus', 'webm')
 
 
 def audio_name(name):
-    return bool(re.fullmatch(r'(?:\d{17,20}\.flac|youtube-[A-Za-z0-9_-]{11}\.(?:m4a|webm|opus|mp3|ogg))', name))
+    return bool(re.fullmatch(r'(?:\d{17,20}\.flac|nav-[A-Za-z0-9_-]{1,96}\.(?:flac|mp3|m4a|ogg|opus|webm|wav)|youtube-[A-Za-z0-9_-]{11}\.(?:m4a|webm|opus|mp3|ogg))', name))
 
 
 def valid_header(data, suffix):
+    if suffix == '.wav':
+        return data.startswith(b'RIFF') and data[8:12] == b'WAVE'
     if suffix == '.flac':
         return data.startswith(b'fLaC')
     if suffix == '.m4a':
@@ -51,6 +53,13 @@ def completed_audio(path):
 def find_download(root, ident, source):
     if source == 'monochrome' and monochrome.IDENTIFIER.fullmatch(ident):
         return completed_audio(root / (ident + '.flac'))
+    if source == 'navidrome':
+        import navidrome
+        if navidrome.ID.fullmatch(ident):
+            for extension in navidrome.FORMATS:
+                if entry := completed_audio(root / f'nav-{ident}.{extension}'):
+                    return entry
+        return None
     if source == 'youtube' and re.fullmatch(r'[A-Za-z0-9_-]{11}', ident):
         for extension in YOUTUBE_FORMATS:
             if entry := completed_audio(root / f'youtube-{ident}.{extension}'):
@@ -59,6 +68,12 @@ def find_download(root, ident, source):
 
 
 def download(ident, source='monochrome'):
+    if source == 'navidrome':
+        import navidrome
+        config = navidrome.settings()
+        if not config:
+            raise ValueError('Connect Navidrome in Playback settings.')
+        return navidrome.audio(config, ident, save=True)
     if source == 'monochrome':
         ident = monochrome.identifier(ident, 'track')
         filename = ident + '.flac'

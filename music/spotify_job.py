@@ -75,6 +75,7 @@ def download_entries(rows):
             raise ValueError('Choose a supported song to download.')
         source, ident = row.get('source'), str(row.get('id') or '')
         if (source == 'monochrome' and re.fullmatch(r'\d{17,20}', ident)
+                or source == 'navidrome' and re.fullmatch(r'[A-Za-z0-9_-]{1,96}', ident)
                 or source == 'youtube' and re.fullmatch(r'[A-Za-z0-9_-]{11}', ident)):
             yield f'{source}:{ident}', {'source': source, 'id': ident}
         else:

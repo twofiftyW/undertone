@@ -16,8 +16,19 @@ export function savedTrackMetadata(track, previous) {
   return { ...metadata, spotifyUris: [...new Set([...(previous?.spotifyUris || []), ...(track.spotifyUris || [])])] };
 }
 
+// Preserve library references to retired catalogs without keeping their media URLs.
+export function supportedRecording(track) {
+  if (!track?.source || ['local', 'youtube', 'monochrome', 'navidrome', 'unmatched'].includes(track.source)) return track;
+  const { id, title, artist, duration, isrc, spotifyUris, spotifyImportIds } = track;
+  const album = track.album?.title || '';
+  return { id, title, artist, duration, isrc, spotifyUris, spotifyImportIds,
+    source: 'unmatched', album: { id: '', title: album }, artists: [{ id: '', name: artist }],
+    importRecord: track.importRecord || { title, artist, album, duration, isrc } };
+}
+
 export function canDownload(track) {
-  return track?.source === 'monochrome' && /^\d{17,20}$/.test(String(track.remoteId)) || track?.source === 'youtube' && track.kind !== 'video' && /^[A-Za-z0-9_-]{11}$/.test(String(track.remoteId));
+  return track?.source === 'navidrome' && /^[A-Za-z0-9_-]{1,96}$/.test(track.remoteId || '') ||
+    track?.source === 'monochrome' && /^\d{17,20}$/.test(String(track.remoteId)) || track?.source === 'youtube' && track.kind !== 'video' && /^[A-Za-z0-9_-]{11}$/.test(String(track.remoteId));
 }
 
 // Check the device before resolving a network stream, including after a restart.
@@ -127,7 +138,7 @@ export function replaceLibraryTracks(library, candidates, { correction = false }
   for (const [oldId, candidate] of candidates) {
     const original = library.tracks[oldId];
     // Late automatic results cannot replace a recording the user already corrected.
-    if (!original || (correction ? !['monochrome', 'youtube', 'audius'].includes(original.source)
+    if (!original || (correction ? !['monochrome', 'youtube', 'navidrome'].includes(original.source)
                                  : original.source !== 'unmatched' || !original.importRecord)) continue;
     const existing = library.tracks[candidate.id];
     const spotifyUris = [...new Set([...(existing?.spotifyUris || []), ...(original.spotifyUris || []),
@@ -167,7 +178,7 @@ export function mergePCLibrary(local, incoming, deviceId) {
   const merged = structuredClone(local);
   for (const [id, track] of Object.entries(incoming.tracks)) {
     const previous = merged.tracks[id];
-    merged.tracks[id] = { ...previous, ...track };
+    merged.tracks[id] = supportedRecording({ ...previous, ...track });
     if (previous?.nativePath && !track.nativePath) {
       merged.tracks[id].nativePath = previous.nativePath;
       if (previous.source === 'local' && previous.fileId) merged.tracks[id].fileId = previous.fileId;

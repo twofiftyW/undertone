@@ -1,3 +1,5 @@
+import { supportedRecording } from './library.js';
+
 const ID = /^[a-z0-9][a-z0-9:_.-]{0,199}$/i;
 const LIBRARY_FIELDS = ['liked', 'imports', 'playlists', 'followedArtists'];
 const TRACK_FIELDS = ['id', 'remoteId', 'source', 'kind', 'title', 'artist', 'genre', 'duration',
@@ -15,7 +17,8 @@ const fields = (record, keys) => Object.fromEntries(keys
 
 function trackMetadata(track) {
   if (!validId(track?.id) || typeof track.title !== 'string' || typeof track.artist !== 'string') return null;
-  if (!['monochrome', 'youtube', 'audius', 'local', 'unmatched'].includes(track.source)) return null;
+  if (typeof track.source !== 'string' || !track.source) return null;
+  track = supportedRecording(track);
   return {
     ...fields(track, TRACK_FIELDS),
     ...(track.source === 'monochrome' && typeof track.recordingId === 'string' && /^[0-9]{17,20}$/.test(track.recordingId)
@@ -150,7 +153,7 @@ export function applyAccountSnapshot(library, snapshot) {
   const played = new Map(library.playlists.map(p => [p.id, p.lastPlayedAt]));
   for (const [id, track] of Object.entries(snapshot.tracks)) {
     const local = library.tracks[id];
-    library.tracks[id] = { ...track,
+    library.tracks[id] = { ...supportedRecording(track),
       ...(local?.nativePath ? { nativePath: local.nativePath } : {}),
       ...(local?.fileId ? { fileId: local.fileId } : {}) };
   }

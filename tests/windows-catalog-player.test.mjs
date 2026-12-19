@@ -98,7 +98,7 @@ test('pausing or selecting another track cancels a pending retry', async () => {
 });
 
 test('offline files, other providers and denied autoplay do not trigger a catalog retry', async () => {
-  for (const url of ['http://asset.localhost/track.flac', 'https://cdn.audius.co/stream']) {
+  for (const url of ['http://asset.localhost/track.flac', 'https://cdn.example.org/stream']) {
     const { player, element } = fixture([interrupted], recordingId, url);
     await assert.rejects(player.play(), { name: 'NotSupportedError' });
     assert.equal(element.reloads, 0);

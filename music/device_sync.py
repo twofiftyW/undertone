@@ -34,7 +34,7 @@ PHONE_INVITE = b'UNDERTONE/1 INVITE '
 PHONE_ACK = b'UNDERTONE/1 RECEIVED '
 MAX_DISCOVERY_PACKET = 512
 LOCAL_NAME = re.compile(r'[a-f0-9]{64}\.[a-z0-9]{1,10}\Z')
-DOWNLOAD_NAME = re.compile(r'(?:\d{17,20}\.flac|youtube-[A-Za-z0-9_-]{11}\.(?:m4a|webm|opus|mp3|ogg))\Z')
+DOWNLOAD_NAME = re.compile(r'(?:\d{17,20}\.flac|nav-[A-Za-z0-9_-]{1,96}\.(?:flac|mp3|m4a|ogg|opus|webm|wav)|youtube-[A-Za-z0-9_-]{11}\.(?:m4a|webm|opus|mp3|ogg))\Z')
 
 
 def digest(path):
@@ -282,6 +282,8 @@ def manifest(root, device_id):
             names = [name] if LOCAL_NAME.fullmatch(name) else []
         elif track.get('source') == 'monochrome' and re.fullmatch(r'\d{17,20}', str(track.get('remoteId') or '')):
             names = [str(track['remoteId']) + '.flac']
+        elif track.get('source') == 'navidrome' and re.fullmatch(r'[A-Za-z0-9_-]{1,96}', str(track.get('remoteId') or '')):
+            names = ['nav-' + track['remoteId'] + '.' + ext for ext in ('flac','mp3','m4a','ogg','opus','webm','wav')]
         elif track.get('source') == 'youtube' and re.fullmatch(r'[A-Za-z0-9_-]{11}', str(track.get('remoteId') or '')):
             names = ['youtube-' + track['remoteId'] + '.' + ext for ext in ('m4a', 'webm', 'opus', 'mp3', 'ogg')]
         else:

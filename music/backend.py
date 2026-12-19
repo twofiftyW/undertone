@@ -54,7 +54,7 @@ def cached(kind, args, fetch, ttl=3600, force=False):
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
-    files = list(directory.glob("*.json"))
+    files = [file for file in directory.glob("*.json") if file.name != "playback-session.json"]
     if len(files) > limit + 20:
         dated = []
         for item in files:
@@ -230,12 +230,21 @@ def dispatch(operation, args):
     force = bool(args.get("force"))
     if operation == 'playback_session':
         return monochrome.playback_session(args.get('token'))
+    if operation == 'navidrome':
+        import navidrome
+        if args.get('cover'):
+            return navidrome.cover(args['cover'])
+        if args.get('prefer'):
+            return navidrome.resolve(args['track'])
+        if args.get('search'):
+            config = navidrome.settings()
+            if not config:
+                raise ValueError('Connect Navidrome in Playback settings.')
+            return {'tracks': list(navidrome.songs(config, query)), 'artists': [], 'albums': []}
+        return navidrome.configure(args)
     if operation == 'lyrics':
         import lyrics
         return lyrics.lookup(args)
-    if operation == 'audius_search':
-        import audius
-        return audius.search(query)
     if operation in ('link_discover_phones', 'link_invite_phone'):
         import device_sync
         if operation == 'link_discover_phones':
@@ -295,7 +304,20 @@ def dispatch(operation, args):
                 result['fallbackUsed'] = True
                 result['notice'] = 'No clear Monochrome song match. YouTube recordings added.' if extra else result.get('notice', '')
             return result
-        return cached("song-search-v3", query, lookup, 1800, force)
+        import navidrome
+        config = navidrome.settings()
+        if not config:
+            return cached("song-search-v3", query, lookup, 1800, force)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            private = pool.submit(lambda: list(navidrome.songs(config, query)))
+            try:
+                result = cached("song-search-v3", query, lookup, 1800, force)
+            except ValueError:
+                result = {'tracks': [], 'artists': [], 'albums': []}
+            try:
+                return dict(result, tracks=private.result() + result['tracks'])
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return dict(result, notice='Navidrome unavailable. Showing catalog results.')
     if operation == 'fallback':
         return cached('youtube-songs-v1', query, lambda: {'tracks': youtube_search(query, args.get('artists') or [], 'song')}, 1800, force)
     if operation == "videos":
@@ -325,6 +347,9 @@ def dispatch(operation, args):
         return cached("mono-mix-v1", seed["id"], lambda: monochrome.recommendations(seed), 1800, force)
     if operation == "resolve":
         recording = args.get("track") or {}
+        if args.get("source") == "navidrome":
+            import navidrome
+            return navidrome.resolve(dict(recording, source="navidrome", remoteId=ident))
         if args.get("source") == "youtube":
             if not VIDEO.fullmatch(ident):
                 raise ValueError("Invalid video identifier")

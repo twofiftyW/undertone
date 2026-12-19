@@ -93,7 +93,9 @@ fn update_launcher(app: &AppHandle, icon_path: &Path) -> Result<(), Box<dyn std:
     for line in source.lines() {
         if line.starts_with('[') { in_entry = line == "[Desktop Entry]"; }
         if in_entry && line == expected { owns_exec = true; }
-        if in_entry && line.starts_with("Icon=") {
+        if in_entry && line == "Name=Undertone Alpha" {
+            output.push_str("Name=Undertone Beta");
+        } else if in_entry && line.starts_with("Icon=") {
             output.push_str("Icon="); output.push_str(&icon);
         } else {
             output.push_str(line);

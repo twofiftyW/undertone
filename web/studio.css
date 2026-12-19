@@ -236,3 +236,22 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after { animation-duration:.01ms!important; transition:none!important; scroll-behavior:auto!important }
 }
+
+/* Only the current row paints a moving gradient. Manual reading restores clarity. */
+.lyrics-line {
+  transition: filter .35s ease, transform .38s cubic-bezier(.2,.8,.2,1), color .3s ease;
+  contain:paint;
+}
+.lyrics-scroll:not(.reading-manually) .lyrics-line:not([aria-current]):not(:focus-visible):not(:hover) { filter:blur(1.6px) }
+.lyrics-scroll.reading-manually .lyrics-line:not([aria-current]) { color:#ffffffb0 }
+.lyrics-line[aria-current] .lyric-word {
+  background:linear-gradient(90deg, #fff var(--sung,0%), #ffffff75 calc(var(--sung,0%) + 8%));
+  -webkit-background-clip:text;
+  background-clip:text;
+  color:transparent;
+  text-shadow:none;
+}
+.lyrics-line[aria-current]:dir(rtl) .lyric-word { background-image:linear-gradient(270deg,#fff var(--sung,0%),#ffffff75 calc(var(--sung,0%) + 8%)) }
+@media (prefers-reduced-motion:reduce) {
+  .lyrics-line { filter:none !important; transition:none; transform:none !important }
+}
