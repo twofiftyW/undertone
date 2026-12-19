@@ -1,12 +1,14 @@
-"""Musixmatch subtitles and lyrics, with Genius song matching."""
+"""Timed lyrics with a local cache and a plain-text Genius fallback."""
 import hashlib
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
 import re
 import tempfile
-import time
 import unicodedata
+import xml.etree.ElementTree as ET
+from urllib.parse import quote
 
 import requests
 
@@ -65,119 +67,286 @@ def read_cached(path):
     try:
         with path.open('rb') as stream:
             stored = json.loads(stream.read(MAX_RESPONSE + 1))
-        return normalized(stored), float(stored.get('nextSyncCheck', 0))
+        return normalized(stored) if isinstance(stored, dict) else None
     except (ValueError, TypeError, OSError):
-        return None, 0
+        return None
 
 
-def credentials(args):
-    directory = os.environ.get('UNDERTONE_DOWNLOAD_DIR')
-    path = Path(directory).parent / 'lyrics-keys.json' if directory else None
-    keys = {}
+def credential(args, root):
+    path = root / 'lyrics-keys.json' if root else None
+    token = ''
     if path and path.is_file():
         try:
-            keys = json.loads(path.read_text())
+            stored = json.loads(path.read_text())
+            if isinstance(stored, dict) and isinstance(stored.get('genius'), str):
+                token = stored['genius']
         except (OSError, ValueError):
             pass
     if args.get('saveKeys'):
         if not path:
-            raise ValueError('Use the installed app to save keys.')
-        for name in ('musixmatch', 'genius'):
-            if name in args:
-                key = str(args[name]).strip()
-                if len(key) > 512 or not key.isascii() or not key.isprintable():
-                    raise ValueError('Invalid API credential.')
-                keys[name] = key
-        atomic_write(path, keys)
-    return (keys.get('musixmatch') or os.getenv('MUSIXMATCH_API_KEY'),
-            keys.get('genius') or os.getenv('GENIUS_ACCESS_TOKEN'))
+            raise ValueError('Use the installed app to save a token.')
+        token = str(args.get('genius', token)).strip()
+        if token and (len(token) > 512 or not token.isascii() or not token.isprintable()):
+            raise ValueError('Invalid API credential.')
+        atomic_write(path, {'genius': token})
+    return token or os.getenv('GENIUS_ACCESS_TOKEN')
 
 
-def request(url, params, token=None):
+def request(url, params=None, token=None):
     headers = {'User-Agent': USER_AGENT}
-    if token:
+    if token and url == 'https://api.genius.com/search':
         headers['Authorization'] = 'Bearer ' + token
     with requests.get(url, params=params, headers=headers, allow_redirects=False,
-                      timeout=(4, 8), stream=True) as response:
+                      timeout=(3, 5), stream=True) as response:
         if response.status_code != 200:
-            return {}
+            return response.status_code, b''
         data = bytearray()
-        for block in response.iter_content(65536):
+        for block in response.iter_content(64 * 1024):
             data.extend(block)
             if len(data) > MAX_RESPONSE:
-                return {}
-        return json.loads(data)
-
-
-def musixmatch(query, key):
-    params = dict(query, apikey=key, format='json')
-    for kind in ('subtitle', 'lyrics'):
-        try:
-            data = request('https://api.musixmatch.com/ws/1.1/matcher.' + kind + '.get',
-                           dict(params, subtitle_format='lrc') if kind == 'subtitle' else params)
-            message = data['message']
-            code = message['header']['status_code']
-            if code == 401:
-                break
-            if code != 200:
-                continue
-            record = message['body'][kind]
-            if record.get('restricted'):
-                continue
-            body = record.get(kind + '_body')
-            result = normalized({'instrumental': bool(record.get('instrumental')),
-                                 'syncedLyrics' if kind == 'subtitle' else 'plainLyrics': body})
-            if result:
-                return dict(result, provider='Musixmatch', copyright=str(record.get('lyrics_copyright') or '')[:500])
-        except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
-            continue
+                raise ValueError('Genius response too large')
+        return 200, data
 
 
 def words(value):
     return ''.join(c for c in unicodedata.normalize('NFKC', value).casefold() if c.isalnum())
 
 
-def genius(title, artist, token):
+def match_song(hits, title, artist):
+    # Ignore featured credits and remaster labels, but keep live/remix versions distinct.
+    title = re.sub(r'\s*[\[(](?:feat\.?|ft\.?|remaster(?:ed)?)[^)\]]*[\])]\s*$', '', title, flags=re.I)
+    artists = {words(artist), words(re.split(r', | & | feat\.? | ft\.? ', artist, flags=re.I)[0])}
+    artists.discard('')
+    for hit in hits:
+        if not isinstance(hit, dict) or hit.get('type') != 'song':
+            continue
+        song = hit.get('result')
+        if not isinstance(song, dict):
+            continue
+        primary = song.get('primary_artist') or {}
+        url = str(song.get('url') or '')
+        candidate = str(song.get('title') or '')
+        # Some non-Latin titles include a parenthesized romanization.
+        short = re.sub(r'\s+\([A-Za-z -]+\)$', '', candidate) if not title.isascii() else candidate
+        if (words(title) and words(title) in (words(candidate), words(short))
+                and isinstance(primary, dict) and words(str(primary.get('name') or '')) in artists
+                and re.fullmatch(r'https://genius\.com/[\w%.-]+-lyrics', url)):
+            return url
+
+
+class GeniusLyrics(HTMLParser):
+    """Read only lyric blocks. Ignore headings, advertisements and annotation UI."""
+    void = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link',
+            'meta', 'param', 'source', 'track', 'wbr'}
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.stack = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if not self.stack:
+            if tag != 'div' or attrs.get('data-lyrics-container') != 'true':
+                return
+            self.parts.append('\n')
+        skip = (bool(self.stack and self.stack[-1][1]) or tag in {'script', 'style', 'button', 'svg', 'noscript'}
+                or 'data-exclude-from-selection' in attrs or attrs.get('aria-hidden') == 'true')
+        if tag == 'br' and not skip:
+            self.parts.append('\n')
+        if tag not in self.void:
+            self.stack.append((tag, skip))
+
+    def handle_endtag(self, tag):
+        if self.stack and self.stack[-1][0] == tag:
+            self.stack.pop()
+
+    def handle_data(self, data):
+        if self.stack and not self.stack[-1][1]:
+            self.parts.append(data)
+
+    def text(self):
+        text = '\n'.join(line.strip() for line in ''.join(self.parts).splitlines())
+        return re.sub(r'\n{3,}', '\n\n', text).strip()
+
+
+def seconds(value):
+    parts = value.rstrip('s').split(':')
+    if not re.fullmatch(r'(?:\d{1,3}:){0,2}\d{1,5}(?:\.\d+)?s?', value):
+        raise ValueError('Bad time')
+    return round(sum(float(v) * 60**i for i, v in enumerate(reversed(parts))), 3)
+
+
+def xml_root(text):
+    if not isinstance(text, str) or '<!DOCTYPE' in text or '<!ENTITY' in text:
+        raise ValueError('Invalid lyrics document')
+    return ET.fromstring(text)
+
+
+def line_at(start, end, pieces):
+    # Keep punctuation, syllable boundaries and spaces as supplied by the recording.
+    parts = []
+    for begin, finish, text in pieces:
+        if not text:
+            continue
+        if not text.strip():
+            if parts:
+                parts[-1][2] += ' '
+        elif finish > begin >= 0:
+            parts.append([begin, finish, text])
+    if parts:
+        parts[-1][2] = parts[-1][2].rstrip()
+        return dict(time=start, end=end, text=''.join(p[2] for p in parts), words=parts)
+
+
+def ttml_lines(payload, duration):
+    tree = xml_root(payload.get('ttml'))
+    body = tree.find('.//{*}body')
+    if body is None:
+        return
+    if duration and body.get('dur') and abs(seconds(body.get('dur')) - duration) > 5:
+        return
+    for p in body.iterfind('.//{*}p'):
+        if 'begin' not in p.attrib or 'end' not in p.attrib:
+            continue
+        pieces = []
+        for span in p.iterfind('.//{*}span'):
+            if 'begin' in span.attrib and 'end' in span.attrib and not len(span):
+                pieces.append((seconds(span.get('begin')), seconds(span.get('end')),
+                               (span.text or '') + (span.tail or '')))
+        yield line_at(seconds(p.get('begin')), seconds(p.get('end')), pieces)
+
+
+def qq_lines(payload, duration):
+    tree = xml_root(payload.get('lyrics'))
+    content = next((el.get('LyricContent') for el in tree.iter() if el.get('LyricContent')), '')
+    for match in re.finditer(r'\[(\d+),(\d+)\]([^\[]+)', content):
+        start, length = int(match[1]), int(match[2])
+        pieces = [(int(t)/1000, (int(t)+int(d))/1000, text)
+                  for text, t, d in re.findall(r'([^()]+)\((\d+),(\d+)\)', match[3])]
+        yield line_at(start/1000, (start+length)/1000, pieces)
+
+
+def synced(title, artist, album, duration):
+    params = {'s': title, 'a': artist, 'al': album, 'd': duration}
+    for path, provider, parser in (('getLyrics', 'Better Lyrics', ttml_lines),
+                                   ('qq/getLyrics', 'QQ Music · Better Lyrics', qq_lines)):
+        try:
+            status, body = request('https://api.betterlyrics.org/' + path, params)
+            if status != 200:
+                continue
+            rows = sorted(filter(None, parser(json.loads(body), duration)), key=lambda row: row['time'])
+            if not rows or len(rows) > 1200 or (duration and rows[-1]['time'] > duration+5):
+                continue
+            if len(json.dumps(rows, ensure_ascii=False).encode()) < MAX_BRIDGE_BYTES - 1024:
+                return dict(provider=provider, timedLines=rows)
+        except (requests.RequestException, ValueError, TypeError, KeyError, ET.ParseError,
+                RuntimeError, AttributeError, OverflowError):
+            continue
     try:
-        data = request('https://api.genius.com/search', {'q': artist + ' ' + title}, token)
-        for hit in data['response']['hits']:
-            song = hit['result']
-            if (hit.get('type') == 'song' and words(song['title']) == words(title)
-                    and words(song['primary_artist']['name']) in words(artist)
-                    and re.fullmatch(r'https://genius\.com/[\w%-]+', song['url'])):
-                return song['url']
-    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
+        # Keep the album in the exact lookup. Search also handles tracks with incomplete tags.
+        query = {'artist_name': artist, 'track_name': title}
+        for path in (['get', 'search'] if album and duration else ['search']):
+            params = dict(query, album_name=album, duration=duration) if path == 'get' else query
+            status, body = request('https://lrclib.net/api/' + path, params)
+            if status == 429:
+                break
+            if status != 200:
+                continue
+            records = [json.loads(body)] if path == 'get' else json.loads(body)
+            candidates = []
+            for row in records:
+                if not isinstance(row, dict) or not has_timing(row.get('syncedLyrics')):
+                    continue
+                if path == 'search' and (words(row.get('trackName') or '') != words(title)
+                        or words(row.get('artistName') or '') != words(artist)):
+                    continue
+                delta = abs(float(row.get('duration') or 0) - duration) if duration else 0
+                if delta <= 4:
+                    candidates.append((delta, row['syncedLyrics']))
+            if candidates:
+                rec = normalized(dict(instrumental=False, syncedLyrics=min(candidates)[1]))
+                if rec:
+                    return dict(rec, provider='LRCLIB')
+    except (requests.RequestException, TypeError, ValueError, KeyError, AttributeError):
         pass
 
 
+def store_record(path, record):
+    if path:
+        try:
+            atomic_write(path, record)
+        except OSError:
+            return dict(record, storageFailed=True)
+    return record
+
+
 def lookup(args):
-    from urllib.parse import quote
-    mx, access = credentials(args)
+    directory = os.getenv('UNDERTONE_DOWNLOAD_DIR')
+    root = Path(directory).parent if directory else None
+    token = credential(args, root)
     if args.get('saveKeys') or args.get('keyStatus'):
-        return {'musixmatch': bool(mx), 'genius': bool(access)}
+        return {'genius': bool(token)}
     title, artist = (str(args.get(k) or '').strip()[:350] for k in ('title', 'artist'))
     if not title or not artist:
         return None
-    # Keep previously saved lyrics readable with no new requests to their provider.
     key = args.get('key') or json.dumps([args.get(k) for k in ('artist', 'title', 'album', 'duration')])
     name = hashlib.sha256(key.encode('utf-8', errors='surrogatepass')).hexdigest()
-    directory = os.getenv('UNDERTONE_DOWNLOAD_DIR')
-    if directory:
-        for ext in ('.synced.json', '.json'):
-            saved, _ = read_cached(Path(directory).parent / 'lyrics' / (name + ext))
+    path = root / 'lyrics' / (name + '.timed.json') if root else None
+    previous = None
+    if root:
+        try:
+            with path.open('rb') as stream:
+                cached = json.loads(stream.read(MAX_BRIDGE_BYTES))
+            if isinstance(cached, dict) and (cached.get('timedLines') or has_timing(cached.get('syncedLyrics'))):
+                return cached
+        except (ValueError, OSError):
+            pass
+        for ext in ('.synced.json', '.genius.json', '.json'):
+            saved = read_cached(root / 'lyrics' / (name + ext))
             if saved:
-                return dict(saved, provider='Offline')
+                previous = dict(saved, provider='Genius' if ext == '.genius.json' else 'Offline')
+                break
     if args.get('cacheOnly'):
-        return None
-    if mx:
-        query = {'q_track': title, 'q_artist': artist}
-        if args.get('duration'):
-            query['f_subtitle_length'] = args['duration']
-            query['f_subtitle_length_max_deviation'] = 5
-        result = musixmatch(query, mx)
-        if result:
-            return result
-    # The Genius API supplies the canonical song page, not licensed lyric text.
-    match = genius(title, artist, access) if access else None
-    return {'geniusURL': match or 'https://genius.com/search?q=' + quote(artist + ' ' + title, safe=''),
-            'matched': bool(match), 'needsKey': not mx}
+        return previous
+    if args.get('confirmedText'):
+        record = normalized(dict(instrumental=False, plainLyrics=args['confirmedText']))
+        if not record:
+            return None
+        return store_record(root / 'lyrics' / (name + '.genius.json') if root else None,
+                            dict(record, provider='Genius'))
+    if previous and not args.get('refreshSync'):
+        return dict(previous, refreshSync=True)
+    result = synced(title, artist, str(args.get('album') or '')[:350], int(args.get('duration') or 0))
+    if result:
+        return store_record(path, result)
+    if previous:
+        return previous
+    query = artist + ' ' + title
+    fallback = {'geniusURL': 'https://genius.com/search?q=' + quote(query, safe=''), 'matched': False}
+    if not token:
+        return dict(fallback, reason='token')
+    try:
+        status, body = request('https://api.genius.com/search', {'q': query}, token)
+        if status in (401, 403):
+            return dict(fallback, reason='invalid')
+        if status != 200:
+            return dict(fallback, reason='error')
+        url = match_song(json.loads(body)['response']['hits'], title, artist)
+        if not url:
+            return fallback
+        # The search API returns metadata. Never send its token to the song page.
+        fallback = {'geniusURL': url, 'matched': True, 'reason': 'page'}
+        status, page = request(url)
+        if status != 200:
+            return fallback
+        parser = GeniusLyrics()
+        parser.feed(page.decode('utf-8'))
+        parser.close()
+        record = normalized({'instrumental': False, 'plainLyrics': parser.text()})
+        if not record:
+            return fallback
+        return store_record(root / 'lyrics' / (name + '.genius.json') if root else None,
+                            dict(record, provider='Genius'))
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return dict(fallback, reason='error')

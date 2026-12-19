@@ -26,7 +26,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $icon = New-Object System.Windows.Forms.NotifyIcon
 $icon.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($env:UNDERTONE_NOTICE_EXE)
-$icon.Text = 'Undertone Alpha'
+$icon.Text = 'Undertone Beta'
 $icon.Visible = $true
 $icon.add_BalloonTipClicked({
     [void][System.Diagnostics.Process]::Start($env:UNDERTONE_NOTICE_EXE, '--show-spotify-import')
@@ -67,7 +67,7 @@ def notify_import(state):
     app = package / 'Undertone'
     sender = shutil.which('notify-send')
     if sender:
-        options = [sender, '--app-name=Undertone Alpha', '--expire-time=10000', '--icon', icon]
+        options = [sender, '--app-name=Undertone Beta', '--expire-time=10000', '--icon', icon]
         help_text = subprocess.run([sender, '--help'], capture_output=True, timeout=3).stdout
         if app.is_file() and b'--action' in help_text:
             open_label = 'Открыть импорт' if state.get('language') == 'ru' else 'Open import'
@@ -81,5 +81,5 @@ def notify_import(state):
     elif shutil.which('gdbus'):
         subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.freedesktop.Notifications',
                         '--object-path', '/org/freedesktop/Notifications', '--method',
-                        'org.freedesktop.Notifications.Notify', 'Undertone Alpha', '0', icon,
+                        'org.freedesktop.Notifications.Notify', 'Undertone Beta', '0', icon,
                         title, body, '[]', '{}', '10000'], capture_output=True, timeout=5)

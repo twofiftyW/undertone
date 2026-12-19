@@ -47,23 +47,25 @@ pub fn clear_window_properties(window: &tauri::Window) {
     }
 }
 
+fn owned_shortcut(path: &Path, description: &str) -> windows::core::Result<bool> {
+    unsafe {
+        let existing: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let persisted: IPersistFile = existing.cast()?;
+        persisted.Load(&HSTRING::from(path), STGM_READ)?;
+        let mut buffer = [0; 1024];
+        existing.GetDescription(&mut buffer)?;
+        let length = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
+        Ok(String::from_utf16_lossy(&buffer[..length]) == description)
+    }
+}
+
 fn shortcut(exe: &Path, icon: &Path, id: &str) -> Result<(), Box<dyn std::error::Error>> {
     let dir = exe.parent().ok_or("Missing application directory")?;
-    let path = dir.join("Undertone Alpha.lnk");
-    let description = format!("Launch Undertone Alpha ({id})");
+    let path = dir.join("Undertone Beta.lnk");
+    let description = format!("Launch Undertone Beta ({id})");
     let wide_path = HSTRING::from(path.as_path());
+    if path.try_exists()? && !owned_shortcut(&path, &description)? { return Ok(()); }
     unsafe {
-        if path.try_exists()? {
-            // Loading an existing link read-only also makes its property store read-only.
-            // Inspect ownership on a separate object; the replacement is always built fresh.
-            let existing: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-            let persisted: IPersistFile = existing.cast()?;
-            persisted.Load(&wide_path, STGM_READ)?;
-            let mut buffer = [0; 1024];
-            existing.GetDescription(&mut buffer)?;
-            let length = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
-            if String::from_utf16_lossy(&buffer[..length]) != description { return Ok(()); }
-        }
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         let file: IPersistFile = link.cast()?;
         link.SetPath(&HSTRING::from(exe))?;
@@ -74,12 +76,17 @@ fn shortcut(exe: &Path, icon: &Path, id: &str) -> Result<(), Box<dyn std::error:
         property(&store, &PKEY_AppUserModel_ID, id)?;
         store.Commit()?;
         let temporary = tempfile::tempdir_in(dir)?;
-        let staged = temporary.path().join("Undertone Alpha.lnk");
+        let staged = temporary.path().join("Undertone Beta.lnk");
         file.Save(&HSTRING::from(staged.as_path()), true)?;
         drop(file);
         drop(store);
         drop(link);
         fs::rename(staged, &path)?;
+        // Retire only the shortcut created by this installation, after its replacement exists.
+        let old = dir.join("Undertone Alpha.lnk");
+        if old.is_file() && owned_shortcut(&old, &format!("Launch Undertone Alpha ({id})")).unwrap_or(false) {
+            fs::remove_file(old)?;
+        }
         SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(wide_path.as_ptr().cast()), None);
     }
     Ok(())
@@ -99,6 +106,6 @@ pub(super) fn apply(
     *current = Some(next);
     relaunch(hwnd, id, &title, &exe, icon)?;
     // A portable folder may be read-only. The live window and relaunch properties still work.
-    if let Err(e) = shortcut(&exe, icon, id) { eprintln!("Could not update Undertone Alpha.lnk: {e}"); }
+    if let Err(e) = shortcut(&exe, icon, id) { eprintln!("Could not update Undertone Beta.lnk: {e}"); }
     Ok(())
 }

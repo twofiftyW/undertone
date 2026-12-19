@@ -10,8 +10,9 @@ import { equalizer } from './equalizer.js';
 import { catalogSource, ensurePlaybackSession } from './playback-session.js';
 import { WindowsCatalogPlayer } from './windows-catalog-player.js';
 import { createLyricsLoader, createLyricsSession } from './lyrics.js';
+import { showLyricsTrack } from './lyrics-layout.js';
 import { createLyricsView } from './lyrics-view.js';
-import { canDownload, resolveCatalogAudio, appendSpotifyPreview, prepareSpotifyCollections, appendSpotifyToPlaylist, replaceLibraryTracks, mergePCLibrary, savedTrackMetadata, isDuplicateImport } from "./library.js";
+import { supportedRecording, canDownload, resolveCatalogAudio, appendSpotifyPreview, prepareSpotifyCollections, appendSpotifyToPlaylist, replaceLibraryTracks, mergePCLibrary, savedTrackMetadata, isDuplicateImport } from "./library.js";
 import { coverCollage } from './covers.js';
 import { deviceLink } from './link.js';
 import { TrackWindows } from './track-window.js';
@@ -45,14 +46,14 @@ if (!nativeAudio && eq.values) audio.setEqualizer(eq.values);
 const view = $("#view");
 const dialog = $("#dialog");
 const lyricsView = createLyricsView({ dialog, openDialog, closeDialog, seekPlayback });
-const lyricsSession = createLyricsSession(createLyricsLoader(query => musicRequest('lyrics', query)), lyricsView);
+const lyricsSession = createLyricsSession(createLyricsLoader(query => musicRequest('lyrics', query)), lyricsView, query => musicRequest('lyrics', query));
 let library = emptyLibrary();
 let db;
 let storageReady = false;
 let saveChain = Promise.resolve();
 let page = "discover";
 let searchCategory = "all";
-let searchSource = localStorage.getItem('undertone.searchSource') === 'audius' ? 'audius' : 'main';
+
 let query = "";
 const playlistSearchQueries = new Map();
 let remoteTracks = [];
@@ -186,7 +187,10 @@ async function loadLibrary() {
   if (saved) {
     if (saved.version !== 1 || !saved.tracks || ![saved.liked, saved.imports, saved.playlists, saved.recent].every(Array.isArray)) throw new Error(tr("Library format could not be read"));
     library = { ...emptyLibrary(), ...saved };
-    Object.values(library.tracks).forEach((track) => tracks.set(track.id, track));
+    for (const [id, track] of Object.entries(library.tracks)) {
+      library.tracks[id] = supportedRecording(track);
+      tracks.set(id, library.tracks[id]);
+    }
     library.followedArtists.forEach(a => artists.set(a.id, a));
   }
   if (deviceStorage) {
@@ -286,7 +290,7 @@ function trackRows(list, albumId = "", playlistPositions = null, trackPositions 
     <div class="track-row ${track.source === "unmatched" ? "unmatched-row" : ""} ${current?.id === track.id ? "current" : ""}" data-track-id="${h(track.id)}" data-track-position="${position}"${windowed ? ` role="listitem" aria-posinset="${index + 1}" aria-setsize="${list.length}"` : ""}${playlistPositions ? ` data-playlist-index="${playlistPositions[index]}"` : ""}>
       <button class="track-number" data-action="play" data-id="${h(track.id)}" data-album-id="${h(albumId)}" aria-label="${h(tr("Play {title}", { title: track.title }))}"><span>${position + 1}</span>${icon("play")}</button>
       <div class="row-song"><button class="thumb art-placeholder" data-action="play" data-id="${h(track.id)}" data-album-id="${h(albumId)}" aria-label="${h(tr("Play {title}", { title: track.title }))}">${art(track)}</button><div class="song-meta"><button class="song-title" data-action="play" data-id="${h(track.id)}" data-album-id="${h(albumId)}">${h(track.title)}</button><div class="row-artists">${track.source === "unmatched" ? `<span class="unmatched-badge">${h(tr("Finding recording"))}</span>` : ""}${canDownload(track) && library.downloads[track.id]?.nativePath ? `<span class="downloaded-badge">${h(tr("Offline"))}</span>` : ""}${track.explicit ? `<span class="explicit-badge" aria-label="${h(tr("Explicit"))}">E</span>` : ""}${artistLinks(track)}${track.kind === "video" ? `<span class="video-badge">${h(tr("VIDEO"))}</span>` : ""}</div></div></div>
-      <span class="row-source">${track.album?.id ? `<button class="album-link" data-action="open-album" data-id="${h(track.album.id)}">${h(track.album.title)}</button>` : track.source === "local" ? tr(track.fileId ? "Your files · Offline" : "Local file · Import to play") : track.source === "monochrome" ? "Monochrome" : track.source === "unmatched" ? tr("Spotify import · Choose recording") : track.source === "youtube" ? "YouTube" : "Audius"}</span>
+      <span class="row-source">${track.album?.id ? `<button class="album-link" data-action="open-album" data-id="${h(track.album.id)}">${h(track.album.title)}</button>` : track.source === "local" ? tr(track.fileId ? "Your files · Offline" : "Local file · Import to play") : track.source === "monochrome" ? "Monochrome" : track.source === "youtube" ? "YouTube" : track.source === "navidrome" ? "Navidrome" : tr("Choose recording")}</span>
       <span class="row-duration" data-duration-for="${h(track.id)}">${track.duration ? formatTime(track.duration) : "—"}</span><span class="row-actions"><button class="icon-btn add-queue-button" data-action="queue-add-track" data-id="${h(track.id)}" aria-label="${h(tr('Add {title} to queue', { title: track.title }))}" title="${h(tr("Add to queue"))}">${icon("plus")}</button><button class="icon-btn ${liked ? "liked" : ""}" data-action="like" data-id="${h(track.id)}" aria-label="${liked ? tr("Unlike") : tr("Like")} ${h(track.title)}" aria-pressed="${liked}">${icon("heart")}</button><button class="icon-btn" data-action="track-menu" data-id="${h(track.id)}" aria-label="${h(tr('More options for {title}', { title: track.title }))}">${icon("more")}</button></span>
     </div>`;
   };
@@ -323,33 +327,18 @@ function renderDiscover() {
   return content;
 }
 
-function audiusPolicyLinks() {
-  const documents = [
-    ['terms', 'ApiTerms.pdf', tr('Audius API terms')],
-    ['privacy', 'PrivacyPolicy.pdf', tr('Audius privacy policy')],
-  ];
-  return `<div class="audius-links">${documents.map(([key, file, label]) => desktop || platform === 'android'
-    ? `<button type="button" data-action="audius-policy" data-document="${key}">${h(label)}</button>`
-    : `<a href="https://audius.co/documents/${file}"${platform === 'ios' ? '' : ' target="_blank" rel="noopener noreferrer"'}>${h(label)}</a>`).join('')}</div>`;
-}
-
 function renderSearch() {
-  if (!query && searchSource === 'audius') return `<div class="search-intro"><h1>${h(tr('Search Audius'))}</h1><p>${h(tr('Search by track or artist.'))}</p></div>` + audiusPolicyLinks();
-  if (!query) return `<div class="search-intro"><span class="eyebrow">${h(tr("LESS DIGGING. MORE LISTENING."))}</span><h1>${h(tr("Songs. Artists. Albums."))}</h1><p>${h(tr("Find a recording, explore an artist, or play an entire release."))}</p><div class="search-prompts">${recommendationArtists().map(({ name }) => `<button class="chip" data-action="search-name" data-name="${h(name)}">${icon("search")}${h(name)}</button>`).join("")}</div></div>${library.followedArtists.length ? `<section class="music-section"><div class="section-heading"><h2>${h(tr("Your artists"))}</h2></div><div class="artist-grid">${library.followedArtists.slice(0, 6).map(artistCard).join("")}</div></section>` : ""}`;
+  if (!query && !(server && searchCategory === 'navidrome')) return (server ? `<button class="chip" data-action="browse-server">Navidrome</button>` : '') + `<div class="search-intro"><span class="eyebrow">${h(tr("LESS DIGGING. MORE LISTENING."))}</span><h1>${h(tr("Songs. Artists. Albums."))}</h1><p>${h(tr("Find a recording, explore an artist, or play an entire release."))}</p><div class="search-prompts">${recommendationArtists().map(({ name }) => `<button class="chip" data-action="search-name" data-name="${h(name)}">${icon("search")}${h(name)}</button>`).join("")}</div></div>${library.followedArtists.length ? `<section class="music-section"><div class="section-heading"><h2>${h(tr("Your artists"))}</h2></div><div class="artist-grid">${library.followedArtists.slice(0, 6).map(artistCard).join("")}</div></section>` : ""}`;
   const tabs = [["all", tr("All")], ["songs", tr("Songs")], ["artists", tr("Artists")], ["albums", tr("Albums")], ["videos", tr("Music videos")]];
-  const music = searchSource === 'audius' ? searchData.tracks : searchTracks(searchData, searchCategory);
+  if (server) tabs.splice(1, 0, ['navidrome', 'Navidrome']);
+  const music = searchTracks(searchData, searchCategory);
   const exactArtist = searchData.artists?.find(a => a.name.normalize("NFKC").toLocaleLowerCase() === query.normalize("NFKC").toLocaleLowerCase());
-  let output = `<div class="search-page-heading"><div><span class="eyebrow">${h(tr("FIND YOUR SOUND"))}</span><h1>${h(tr('Results for “{query}”', { query }))}</h1></div><span class="search-status">${videoLoading ? `<i class="loading-dot"></i>${h(tr("Checking YouTube for more matches…"))}` : remoteStatus === "ready" ? countLabel(music.length, 'recording') : remoteStatus === 'loading' ? tr("Searching…") : ''}</span></div>`;
-  if (searchSource === 'audius') {
-    if (remoteStatus === 'loading') output += skeleton();
-    else if (remoteStatus === 'error') output += catalogFailure();
-    else output += music.length ? trackRows(music) : `<p class="catalog-empty">${h(tr('No tracks found on Audius.'))}</p>`;
-    return output + audiusPolicyLinks();
-  }
+  let output = `<div class="search-page-heading"><div><span class="eyebrow">${h(tr("FIND YOUR SOUND"))}</span><h1>${h(searchCategory === 'navidrome' && !query ? 'Navidrome' : tr('Results for “{query}”', { query }))}</h1></div><span class="search-status">${videoLoading ? `<i class="loading-dot"></i>${h(tr("Checking YouTube for more matches…"))}` : remoteStatus === "ready" ? countLabel(music.length, 'recording') : remoteStatus === 'loading' ? tr("Searching…") : ''}</span></div>`;
   const localMatches = getTracks(library.imports).filter(t => matches(t, query));
   output += `<div class="search-filters" aria-label="${h(tr("Search result types"))}">${tabs.map(([value, label]) => `<button class="chip ${searchCategory === value ? "active" : ""}" data-action="search-filter" data-filter="${value}" aria-pressed="${searchCategory === value}">${label}</button>`).join("")}</div>`;
   if (remoteStatus === "loading") return output + skeleton();
   if (remoteStatus === "error") return output + catalogFailure();
+  if (searchCategory === 'navidrome') return output + (music.length ? trackRows(music) : '<p class="catalog-empty">' + h(tr('No matches on Navidrome.')) + '</p>');
   if (searchData.notice) output += `<p class="catalog-notice">${h(tr(searchData.notice))}</p>`;
   if (searchCategory !== 'videos') output += `<button class="text-button fallback-search" data-action="search-youtube">${h(tr("Search YouTube songs too"))}</button>`;
   if (searchCategory === "videos" && videoLoading && !searchData.fallbackLoaded) return output + skeleton();
@@ -465,9 +454,8 @@ function collectionTracks() {
   if (page === "downloads") return sortedTracks(Object.keys(library.downloads).filter(id => library.downloads[id]?.nativePath));
   if (page.startsWith("playlist:")) return sortedTracks(playlist()?.trackIds || []);
   if (page === "search") {
-    if (searchSource === 'audius') return searchData.tracks;
     const results = searchTracks(searchData, searchCategory);
-    return searchCategory === "videos" ? results : [...getTracks(library.imports).filter(t => matches(t, query)), ...results];
+    return ['navidrome', 'videos'].includes(searchCategory) ? results : [...getTracks(library.imports).filter(t => matches(t, query)), ...results];
   }
   if (page.startsWith("artist:")) return currentArtist()?.tracks || [];
   if (page.startsWith("album:")) return albums.get(pageId())?.tracks || [];
@@ -561,9 +549,6 @@ function render() {
   const catalogPage = ["discover", "search"].includes(page) || /^(artist|album|discography):/.test(page);
   view.setAttribute("aria-busy", catalogPage && remoteStatus === "loading" && (page !== "search" || !!query));
   document.body.classList.toggle("searching", page === "search");
-  for (const button of $('#search-sources').querySelectorAll('button')) {
-    button.setAttribute('aria-pressed', String(button.dataset.source === searchSource));
-  }
   $("#clear-search").classList.toggle("hidden", !query);
   if ($("#navigate-back")) $("#navigate-back").disabled = !navigationHistory.length;
   renderSidebar();
@@ -591,7 +576,7 @@ async function loadMoreVideos(ticket = requestId, force = false) {
     searchData = { ...searchData, videos: rankTracks(result.tracks, q), fallbackLoaded: true };
     registerCatalog(searchData);
     remoteTracks = searchTracks(searchData, searchCategory);
-    catalogCache.set('main:' + q, searchData);
+    catalogCache.set(q, searchData);
   } catch (error) {
     if (ticket === requestId && page === "search") toast(tr("Extra video results couldn’t load. The music results are still available."));
   } finally {
@@ -605,29 +590,38 @@ async function loadCatalog(force = false) {
   const q = query;
   catalogError = "";
   videoLoading = false;
-  if (target === "search" && !q) { remoteStatus = "ready"; render(); return; }
+  if (target === "search" && !q && !(server && searchCategory === 'navidrome')) { remoteStatus = "ready"; render(); return; }
   remoteStatus = "loading";
   render();
   try {
     if (target === "search") {
-      const cacheKey = searchSource + ':' + q;
-      const previous = catalogCache.get(cacheKey);
+      if (server && searchCategory === 'navidrome') {
+        const result = await musicRequest('navidrome', { search: true, query: q });
+        if (ticket !== requestId) return;
+        registerCatalog(result);
+        searchData = { ...result, serverOnly: true };
+        remoteTracks = result.tracks;
+        remoteStatus = 'ready';
+        render();
+        return;
+      }
+      const previous = catalogCache.get(q);
       searchData = previous || { tracks: [], artists: [], albums: [] };
-      if (searchSource === 'main' && searchCategory === "videos") {
+      if (searchCategory === "videos") {
         remoteTracks = searchTracks(searchData, searchCategory);
         remoteStatus = "ready";
         if (force || !searchData.fallbackLoaded) await loadMoreVideos(ticket, force);
         else render();
         return;
       }
-      const result = !force && previous?.musicLoaded ? previous : await musicRequest(searchSource === 'audius' ? 'audius_search' : 'search', { query: q, force });
+      const result = !force && previous?.musicLoaded ? previous : await musicRequest('search', { query: q, force });
       if (ticket !== requestId) return;
       searchData = { ...result, musicLoaded: true };
-      const cached = catalogCache.get(cacheKey);
+      const cached = catalogCache.get(q);
       if (!force && cached?.fallbackLoaded) searchData = { ...searchData, videos: cached.videos, fallbackLoaded: true };
       registerCatalog(searchData);
       remoteTracks = searchData.tracks;
-      catalogCache.set(cacheKey, searchData);
+      catalogCache.set(q, searchData);
     } else if (target.startsWith("artist:")) {
       const id = target.slice(7);
       const result = !force && artists.get(id)?.tracks ? artists.get(id) : await musicRequest("artist", { id, name: artists.get(id)?.name, force });
@@ -661,7 +655,7 @@ async function loadCatalog(force = false) {
     if (ticket !== requestId) return;
     remoteStatus = "ready";
     render();
-    if (target === "search" && searchSource === 'main' && searchCategory === "videos" && !searchData.fallbackLoaded) loadMoreVideos(ticket);
+    if (target === "search" && searchCategory === "videos" && !searchData.fallbackLoaded) loadMoreVideos(ticket);
   } catch (error) {
     if (ticket !== requestId) return;
     catalogError = String(error.message || error);
@@ -671,7 +665,7 @@ async function loadCatalog(force = false) {
 }
 
 function navigationSnapshot() {
-  return { page, sort, query, searchCategory, searchSource, artistReleaseTab, artistSongLimit, releaseFilter, releaseLimit, scroll: window.scrollY };
+  return { page, sort, query, searchCategory, artistReleaseTab, artistSongLimit, releaseFilter, releaseLimit, scroll: window.scrollY };
 }
 
 function transitionPage(back) {
@@ -711,8 +705,7 @@ function goBack() {
   page = previous.page;
   sort = previous.sort;
   query = previous.query;
-  searchCategory = previous.searchCategory;
-  if (page === 'search') rememberSearchSource(previous.searchSource);
+  searchCategory = !server && previous.searchCategory === 'navidrome' ? 'all' : previous.searchCategory;
   artistReleaseTab = previous.artistReleaseTab;
   artistSongLimit = previous.artistSongLimit;
   releaseFilter = previous.releaseFilter;
@@ -754,6 +747,25 @@ function updatePlayIcons() {
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = playing ? "playing" : "paused";
 }
 
+let serverCoverId, serverArtwork;
+function updateServerCover() {
+  if (!server || current?.source !== 'navidrome') return;
+  const id = current.remoteId;
+  if (serverCoverId === id) {
+    if (serverArtwork) $('#now-art').innerHTML = art({ artwork: serverArtwork }, false);
+    return;
+  }
+  serverCoverId = id;
+  serverArtwork = '';
+  musicRequest('navidrome', { cover: id }).then(image => {
+    if (serverCoverId !== id || !image) return;
+    serverArtwork = image;
+    if (current?.source !== 'navidrome' || current.remoteId !== id) return;
+    $('#now-art').innerHTML = art({ artwork: image }, false);
+    if (lyricsView.isOpen()) showLyricsTrack(dialog, { ...current, artwork: image });
+  }).catch(() => {});
+}
+
 function updatePlayer() {
   $("#now-title").textContent = current?.title || tr("Make yourself at home");
   $("#now-artist").textContent = current?.artist || tr("Pick a track and settle in");
@@ -762,6 +774,7 @@ function updatePlayer() {
   $("#now-like").disabled = !current;
   $("#lyrics-toggle").disabled = !current;
   lyricsSession.trackChanged(current);
+  updateServerCover();
   $("#now-like").classList.toggle("liked", !!current && isLiked(current.id));
   $("#now-like").setAttribute("aria-label", current && isLiked(current.id) ? tr("Unlike current song") : tr("Like current song"));
   ["#play-pause", "#previous", "#next"].forEach((selector) => $(selector).disabled = !current);
@@ -796,6 +809,8 @@ function updateStage() {
 function showTrackLyrics() {
   if (!current) return;
   const opened = lyricsSession.open(current);
+  if (current.source === 'navidrome' && serverCoverId === current.remoteId && serverArtwork)
+    showLyricsTrack(dialog, { ...current, artwork: serverArtwork });
   updateStage();
   lyricsView.playback(playing, loading);
   lyricsView.progress(lyricsSession.position, current.duration || 0);
@@ -833,12 +848,8 @@ function seekPlayback(seconds) {
 
 function mediaMetadata() {
   if (current && "mediaSession" in navigator && "MediaMetadata" in window) {
-    navigator.mediaSession.metadata = new MediaMetadata({ title: current.title, artist: current.artist, album: current.album?.title || (current.source === "local" ? tr("Your music") : current.source === "monochrome" ? "Monochrome" : "Audius"), artwork: current.artwork ? [{ src: current.artwork, sizes: "480x480", type: "image/jpeg" }] : [] });
+    navigator.mediaSession.metadata = new MediaMetadata({ title: current.title, artist: current.artist, album: current.album?.title || (current.source === "local" ? tr("Your music") : current.source === "monochrome" ? "Monochrome" : current.source === "navidrome" ? "Navidrome" : "YouTube"), artwork: current.artwork ? [{ src: current.artwork, sizes: "480x480", type: "image/jpeg" }] : [] });
   }
-}
-
-function streamURL(track) {
-  return `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(track.remoteId)}/stream?app_name=UndertonePersonal`;
 }
 
 function androidQueue() {
@@ -872,12 +883,13 @@ async function resolvePlaybackSource(track, force = false, offlineOnly = false) 
     const objectURL = URL.createObjectURL(file);
     return { url: objectURL, objectURL };
   }
-  if (['monochrome', 'youtube'].includes(track.source)) {
-    const result = await resolveCatalogAudio(track, deviceStorage ? native : null, catalogSource, force, offlineOnly);
+  if (['monochrome', 'youtube', 'navidrome'].includes(track.source)) {
+    const result = await resolveCatalogAudio(track, deviceStorage ? native : null,
+      async (operation, args) => (await preferServer(track)) || catalogSource(operation, args), force, offlineOnly);
     if (!result) return null;
     return { url: result.offline && !linuxPlayback ? native.convertFileSrc(result.url) : result.url, duration: result.duration };
   }
-  return offlineOnly ? null : { url: streamURL(track) };
+  return null;
 }
 
 async function playAt(index, list = queue, force = false, playlistId = null) {
@@ -928,7 +940,11 @@ async function playAt(index, list = queue, force = false, playlistId = null) {
   updateProgress(0, current.duration);
   if (nativeAudio) {
     if (current.source === 'monochrome' && !library.downloads[current.id]?.nativePath) {
-      try { await ensurePlaybackSession(force); }
+      try {
+        const preferred = await preferServer(current);
+        if (ticket !== playTicket) return;
+        if (!preferred) await ensurePlaybackSession(force);
+      }
       catch (error) {
         if (ticket === playTicket) { loading = false; updatePlayIcons(); toast(String(error.message || error)); }
         return;
@@ -993,7 +1009,7 @@ async function togglePlayback() {
   if (audio instanceof BrowserPlayer && audio.error) { await playAt(queueIndex, queue, true); return; }
   if (audio.paused) {
     if (linuxPlayback && audio.entry !== current.queueKey) { await playAt(queueIndex); return; }
-    if (audio.error && ["monochrome", "youtube"].includes(current.source)) { await playAt(queueIndex, queue, true); return; }
+    if (audio.error && ["monochrome", "youtube", "navidrome"].includes(current.source)) { await playAt(queueIndex, queue, true); return; }
     if (!audio.src) { await playAt(queueIndex); return; }
     const ticket = playTicket;
     try {
@@ -1219,7 +1235,7 @@ function trackMenu(id, playlistIndex) {
   const track = getTrack(id);
   if (!track) return;
   pendingTrack = id;
-  openDialog(`${dialogTop(track.title)}<p class="dialog-description">${h(track.artist)}</p><div class="dialog-menu">${library.tracks[id] && ['monochrome', 'youtube', 'audius'].includes(track.source) ? `<button class="menu-item" data-action="change-recording" data-id="${h(track.id)}">${icon("search")}${h(tr("Change recording"))}</button>` : ""}${canDownload(track) ? `<button class="menu-item" data-action="${library.downloads[track.id]?.nativePath ? "remove-download" : "download-track"}" data-id="${h(track.id)}">${icon("download")}${library.downloads[track.id]?.nativePath ? tr("Remove download") : tr("Download for offline listening")}</button>` : ""}<button class="menu-item" data-action="add-queue">${icon("queue")}${h(tr("Add to queue"))}</button><button class="menu-item" data-action="menu-like">${icon("heart")}${isLiked(id) ? tr("Remove from liked songs") : tr("Add to liked songs")}</button>${track.source === "monochrome" ? `<button class="menu-item" data-action="track-radio">${icon("disc")}${h(tr("Start artist mix"))}</button>${track.artists?.some(a => a.id) ? `<button class="menu-item" data-action="menu-artist">${icon("music")}${h(tr("Go to artist"))}</button>` : ""}${track.album?.id ? `<button class="menu-item" data-action="menu-album">${icon("disc")}${h(tr("Go to album"))}</button>` : ""}` : ""}<div class="menu-subtitle">${h(tr("ADD TO A PLAYLIST"))}</div>${library.playlists.map((p) => `<button class="menu-item" data-action="add-playlist-track" data-id="${h(p.id)}">${icon("music")}${h(p.name)}${p.trackIds.includes(id) ? icon("check") : ""}</button>`).join("")}<button class="menu-item" data-action="create-for-track">${icon("plus")}${h(tr("Create new playlist"))}</button>${playlist()?.trackIds[playlistIndex] === id ? `<div class="menu-subtitle">${h(tr("THIS PLAYLIST"))}</div><button class="menu-item" data-action="remove-playlist-track" data-index="${playlistIndex}">${icon("trash")}${h(tr("Remove from playlist"))}</button>` : ""}${track.source === "local" ? `<div class="menu-subtitle">${h(tr("LOCAL FILE"))}</div><button class="menu-item danger" data-action="remove-local">${icon("trash")}${h(tr("Remove imported copy"))}</button>` : ""}</div>`);
+  openDialog(`${dialogTop(track.title)}<p class="dialog-description">${h(track.artist)}</p><div class="dialog-menu">${library.tracks[id] && ['monochrome', 'youtube', 'navidrome'].includes(track.source) ? `<button class="menu-item" data-action="change-recording" data-id="${h(track.id)}">${icon("search")}${h(tr("Change recording"))}</button>` : ""}${canDownload(track) ? `<button class="menu-item" data-action="${library.downloads[track.id]?.nativePath ? "remove-download" : "download-track"}" data-id="${h(track.id)}">${icon("download")}${library.downloads[track.id]?.nativePath ? tr("Remove download") : tr("Download for offline listening")}</button>` : ""}<button class="menu-item" data-action="add-queue">${icon("queue")}${h(tr("Add to queue"))}</button><button class="menu-item" data-action="menu-like">${icon("heart")}${isLiked(id) ? tr("Remove from liked songs") : tr("Add to liked songs")}</button>${track.source === "monochrome" ? `<button class="menu-item" data-action="track-radio">${icon("disc")}${h(tr("Start artist mix"))}</button>${track.artists?.some(a => a.id) ? `<button class="menu-item" data-action="menu-artist">${icon("music")}${h(tr("Go to artist"))}</button>` : ""}${track.album?.id ? `<button class="menu-item" data-action="menu-album">${icon("disc")}${h(tr("Go to album"))}</button>` : ""}` : ""}<div class="menu-subtitle">${h(tr("ADD TO A PLAYLIST"))}</div>${library.playlists.map((p) => `<button class="menu-item" data-action="add-playlist-track" data-id="${h(p.id)}">${icon("music")}${h(p.name)}${p.trackIds.includes(id) ? icon("check") : ""}</button>`).join("")}<button class="menu-item" data-action="create-for-track">${icon("plus")}${h(tr("Create new playlist"))}</button>${playlist()?.trackIds[playlistIndex] === id ? `<div class="menu-subtitle">${h(tr("THIS PLAYLIST"))}</div><button class="menu-item" data-action="remove-playlist-track" data-index="${playlistIndex}">${icon("trash")}${h(tr("Remove from playlist"))}</button>` : ""}${track.source === "local" ? `<div class="menu-subtitle">${h(tr("LOCAL FILE"))}</div><button class="menu-item danger" data-action="remove-local">${icon("trash")}${h(tr("Remove imported copy"))}</button>` : ""}</div>`);
 }
 
 async function addTrackToPlaylist(playlistId, trackId) {
@@ -1437,17 +1453,11 @@ async function followArtist(id) {
   toast(followed(id) ? tr('Following {artist}.', { artist: a.name }) : tr('Unfollowed {artist}.', { artist: a.name }));
 }
 
-function rememberSearchSource(source) {
-  searchSource = source;
-  try { localStorage.setItem('undertone.searchSource', source); } catch { /* Keep the selection for this session. */ }
-}
-
 function searchName(name, category = "all") {
   if (page !== "search" || (platform === 'android' && (query !== name || searchCategory !== category))) navigationHistory.push(navigationSnapshot());
   page = "search";
   query = name;
   searchCategory = category;
-  if (category === 'videos') rememberSearchSource('main');
   $("#search").value = name;
   window.scrollTo({ top: 0 });
   loadCatalog();
@@ -1517,23 +1527,63 @@ async function queueDownloads(list, force = false) {
   render();
 }
 
+let server = '';
+async function preferServer(track) {
+  if (!server || track.source !== 'monochrome') return null;
+  try { return await musicRequest('navidrome', { prefer: true, track }); }
+  catch { return null; }
+}
+
+function navidromeSettings() {
+  openDialog(`${dialogTop('Navidrome')}
+    <p class="dialog-description">${tr('Use a key from Navidrome → Players & API keys. Saved on this device only. Downloads play first, then matching server tracks, then Monochrome.')}</p>
+    <form id="navidrome-config">
+      <label class="dialog-field">${tr('Server URL')}<input class="dialog-input" type="url" name="server" maxlength="500" value="${h(server)}" placeholder="https://music.example.com" required></label>
+      <label class="dialog-field">${tr('Navidrome API key')}<input class="dialog-input" type="password" name="key" autocomplete="off" placeholder="${server ? tr('Saved') : 'nds_…'}" required></label>
+      <p class="dialog-description" role="status"></p>
+      <div class="dialog-buttons">${server ? `<button class="secondary-btn" formnovalidate value="disconnect">${tr('Disconnect')}</button>` : ''}
+      <button class="primary-btn" value="connect">${tr('Connect')}</button></div>
+    </form>`, 'providers');
+  const form = $('#navidrome-config');
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const disconnect = event.submitter?.value === 'disconnect';
+    const status = form.querySelector('[role=status]');
+    status.textContent = tr('Checking connection…');
+    form.querySelectorAll('button').forEach(button => button.disabled = true);
+    try {
+      const result = await musicRequest('navidrome', disconnect ? { disconnect } : {
+        connect: true, server: form.elements.server.value.trim(), key: form.elements.key.value.trim()
+      });
+      server = result.server;
+      serverCoverId = serverArtwork = '';
+      catalogCache.clear();
+      if (searchCategory === 'navidrome') searchCategory = 'all';
+      if (page === 'search') loadCatalog();
+      if (form.isConnected) showAudioOutput();
+      toast(tr(server ? 'Connected to Navidrome.' : 'Disconnected from Navidrome.'));
+    } catch (error) {
+      status.textContent = tr(error.message);
+      form.querySelectorAll('button').forEach(button => button.disabled = false);
+    }
+  };
+}
+
+
 async function lyricsSettings(returnToSong) {
   const keys = await musicRequest('lyrics', { keyStatus: true });
-  const fields = [['musixmatch', 'Musixmatch API key'], ['genius', 'Genius access token']];
   openDialog(`${dialogTop(tr('Lyrics settings'))}
-    <p class="dialog-description">${tr('Keys stay on this device. Genius opens the song page when Musixmatch has no lyrics.')}</p>
-    <form id="provider-keys">${fields.map(([name, label]) => `<label class="dialog-field">${tr(label)}
-      <input class="dialog-input" name="${name}" type="password" maxlength="512" autocomplete="off" placeholder="${tr(keys[name] ? 'Saved' : 'Not connected')}"></label>`).join('')}
-      <div class="dialog-buttons"><button class="secondary-btn" type="submit" value="clear">${tr('Clear keys')}</button>
+    <p class="dialog-description">${tr('Timed lyrics load automatically from Better Lyrics, QQ and LRCLIB. Genius is the plain text fallback. Your token stays on this device.')}</p>
+    <form id="provider-keys"><label class="dialog-field">${tr('Genius access token')}
+      <input class="dialog-input" name="genius" type="password" maxlength="512" autocomplete="off" placeholder="${tr(keys.genius ? 'Saved' : 'Not connected')}"></label>
+      <div class="dialog-buttons"><button class="secondary-btn" type="submit" value="clear">${tr('Clear token')}</button>
       <button class="primary-btn" type="submit">${tr('Save')}</button></div></form>`, 'providers');
   $('#provider-keys').onsubmit = async event => {
     event.preventDefault();
     const args = { saveKeys: true };
-    for (const [name] of fields) {
-      const key = event.target.elements[name].value.trim();
-      if (event.submitter?.value === 'clear') args[name] = '';
-      else if (key) args[name] = key;
-    }
+    const token = event.target.elements.genius.value.trim();
+    if (event.submitter?.value === 'clear') args.genius = '';
+    else if (token) args.genius = token;
     try { await musicRequest('lyrics', args); }
     catch { toast(tr('Could not save credentials.')); return; }
     if (returnToSong && current) actions.lyrics(); else showAudioOutput();
@@ -1542,7 +1592,7 @@ async function lyricsSettings(returnToSong) {
 
 function showAudioOutput() {
   const autoplaySetting = `<button class="autoplay-switch" data-action="autoplay" aria-pressed="${autoplay}"><span>${h(tr("Autoplay artist mix"))}</span><span>${h(tr(autoplay ? "On" : "Off"))}</span></button>`;
-  const header = `${settingsHeader('playback')}<div id="eq"></div>${autoplaySetting}<button class="menu-item" data-action="lyrics-config">${icon('lyrics')}${tr('Lyrics settings')}${icon('arrow')}</button><h3 class="appearance-heading">${h(tr("Sound output"))}</h3>`;
+  const header = `${settingsHeader('playback')}<div id="eq"></div>${autoplaySetting}<button class="menu-item" data-action="navidrome-config">${icon('music')}Navidrome${server ? ' · ' + tr('Connected') : ''}${icon('arrow')}</button><button class="menu-item" data-action="lyrics-config">${icon('lyrics')}${tr('Lyrics settings')}${icon('arrow')}</button><h3 class="appearance-heading">${h(tr("Sound output"))}</h3>`;
   if (!linuxPlayback) { openDialog(`${header}<p class="dialog-description">${h(tr("Undertone uses the sound output selected on this device."))}</p>`, 'audio'); return; }
   const output = audio.outputVolume == null ? tr("Play a song to check the output.") : audio.outputMuted || audio.outputVolume === 0 ? tr("Undertone is muted in the system mixer.") : tr('System mixer: {volume}% · Not muted', { volume: Math.round(audio.outputVolume) });
   openDialog(`${header}<div class="sound-summary"><p><strong>${h(tr("System default output"))}</strong><br>${h(tr("Undertone follows your computer’s selected output."))}</p><p>${h(output)}</p><p>${h(tr("Player volume:"))} ${Math.round(audio.volume * 100)}%</p></div><button class="primary-btn" data-action="restore-output" ${!current ? 'disabled' : ''}>${h(tr("Restore Undertone sound"))}</button><p class="dialog-description">${h(tr("This restores this app’s sound without changing the system’s master volume or other apps."))}</p>`, 'audio');
@@ -1962,15 +2012,6 @@ const actions = {
   ...updates?.actions,
   ...link.actions,
   'set-language': button => changeLanguage(button.dataset.lang),
-  'search-source': button => {
-    const source = button.dataset.source;
-    if (source === searchSource || !['main', 'audius'].includes(source)) return;
-    navigationHistory.push(navigationSnapshot());
-    clearTimeout(searchTimer);
-    rememberSearchSource(source);
-    loadCatalog();
-  },
-  'audius-policy': button => native.invoke('audius_policy', { document: button.dataset.document }),
   'search-youtube': async () => { const ticket = requestId; toast(tr("Checking YouTube for more recordings…")); const result = await musicRequest('fallback', { query, artists: searchData.artists }); if (ticket !== requestId) return; registerCatalog(result); searchData.tracks = rankTracks([...searchData.tracks, ...result.tracks], query); searchData.notice = result.tracks.length ? "YouTube song results added. Each row shows its source." : "No additional YouTube recordings were available."; render(); },
   back: goBack,
   "focus-search": () => page === "search" ? $("#search").focus() : navigate("search"),
@@ -1978,6 +2019,10 @@ const actions = {
   "search-filter": button => {
     if (platform === 'android' && searchCategory !== button.dataset.filter) navigationHistory.push(navigationSnapshot());
     searchCategory = button.dataset.filter;
+    if (!query && searchCategory !== 'navidrome') {
+      query = ''; $('#search').value = ''; render(); return;
+    }
+    if (searchCategory === 'navidrome' || searchData.serverOnly) { loadCatalog(); return; }
     if (searchCategory !== "videos" && !searchData.musicLoaded) { loadCatalog(); return; }
     render();
     if (searchCategory === "videos" && !searchData.fallbackLoaded && !videoLoading) loadMoreVideos();
@@ -2083,7 +2128,16 @@ const actions = {
     dialog.classList.add('reading');
     $('.reader-toggle span').textContent = tr('Now playing');
   },
-  genius: button => native ? native.invoke('genius_page', { url: button.dataset.url }) : window.open(button.dataset.url, '_blank', 'noopener'),
+  genius: async button => {
+    const url = button.dataset.url;
+    if (!native) return window.open(url, '_blank', 'noopener');
+    button.disabled = true;
+    try { await lyricsSession.readGenius(() => native.invoke('genius_page', { url }), current); }
+    catch { toast(tr('Could not open Genius.')); }
+    finally { button.disabled = false; }
+  },
+  'navidrome-config': navidromeSettings,
+  'browse-server': () => { searchName('', 'navidrome'); },
   'lyrics-config': () => lyricsSettings(lyricsView.isOpen()),
   'lyrics-retry': () => showTrackLyrics(),
   "queue-play": (button) => playAt(Number(button.dataset.index)),
@@ -2203,13 +2257,13 @@ $("#search").addEventListener("input", () => {
   videoLoading = false;
   render();
   clearTimeout(searchTimer);
-  if (query) searchTimer = setTimeout(() => loadCatalog(), 450);
+  if (query || searchCategory === 'navidrome') searchTimer = setTimeout(() => loadCatalog(), 450);
 });
 view.addEventListener('input', event => {
   if (event.target.id === 'playlist-search') updatePlaylistSearch(event.target);
 });
 $("#search-form").addEventListener("submit", (event) => { event.preventDefault(); clearTimeout(searchTimer); if (query) loadCatalog(); });
-$("#clear-search").addEventListener("click", () => { clearTimeout(searchTimer); ++requestId; query = ""; $("#search").value = ""; render(); $("#search").focus(); });
+$("#clear-search").addEventListener("click", () => { clearTimeout(searchTimer); ++requestId; query = ""; $("#search").value = ""; loadCatalog(); $("#search").focus(); });
 $("#file-input").addEventListener("change", event => {
   const input = event.target;
   const files = [...input.files];
@@ -2396,6 +2450,9 @@ if (nativeAudio) {
   }, 250);
 }
 
+if (deviceStorage) {
+  try { server = (await musicRequest('navidrome', {}))?.server || ''; } catch { /* Optional server. */ }
+}
 try { await loadLibrary(); }
 catch (error) { console.error(error); toast(tr("Your saved library could not be opened. It has been left untouched. Restart the app before saving changes."), 10000); }
 if (spotifyJob && storageReady) {

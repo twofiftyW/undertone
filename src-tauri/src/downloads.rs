@@ -6,6 +6,7 @@ fn paths(app: &tauri::AppHandle, id: &str, source: &str) -> Result<Vec<PathBuf>,
     let directory = app.path().app_data_dir().map_err(|e| e.to_string())?.join("downloads");
     match source {
         "monochrome" if (17..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()) => Ok(vec![directory.join(format!("{id}.flac"))]),
+        "navidrome" if (1..=96).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') => Ok(["flac", "m4a", "webm", "opus", "mp3", "ogg", "wav"].iter().map(|ext| directory.join(format!("nav-{id}.{ext}"))).collect()),
         "youtube" if id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') => Ok(["m4a", "webm", "opus", "mp3", "ogg"].iter().map(|ext| directory.join(format!("youtube-{id}.{ext}"))).collect()),
         _ => Err("Choose a supported song to download".into())
     }
@@ -16,9 +17,10 @@ pub fn offline_file(app: tauri::AppHandle, id: String, source: Option<String>) -
     for path in paths(&app, &id, source.as_deref().unwrap_or("monochrome"))? {
         if !path.is_file() { continue; }
         let bytes = fs::metadata(&path).map_err(|e| e.to_string())?.len();
-        let mut header = [0u8; 8];
+        let mut header = [0u8; 12];
         if bytes <= 8 || fs::File::open(&path).and_then(|mut file| file.read_exact(&mut header)).is_err() { continue; }
         let valid = match path.extension().and_then(|e| e.to_str()) {
+            Some("wav") => &header[..4] == b"RIFF" && &header[8..] == b"WAVE",
             Some("flac") => &header[..4] == b"fLaC",
             Some("m4a") => &header[4..] == b"ftyp",
             Some("webm") => header[..4] == [0x1a, 0x45, 0xdf, 0xa3],
@@ -39,7 +41,10 @@ pub fn list_downloads(app: tauri::AppHandle) -> Result<BTreeMap<String, Value>, 
     for item in fs::read_dir(directory).map_err(|e| e.to_string())? {
         let Ok(item) = item else { continue; };
         let name = item.file_name().to_string_lossy().into_owned();
-        let (id, source) = if let Some(rest) = name.strip_prefix("youtube-") {
+        let (id, source) = if let Some(rest) = name.strip_prefix("nav-") {
+            let Some((id, _)) = rest.rsplit_once('.') else { continue; };
+            (id, "navidrome")
+        } else if let Some(rest) = name.strip_prefix("youtube-") {
             let Some((id, _)) = rest.rsplit_once('.') else { continue; };
             (id, "youtube")
         } else {
@@ -98,12 +103,39 @@ fn open_external(url: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn genius_page(url: String) -> Result<(), String> {
+pub async fn genius_page(app: tauri::AppHandle, url: String) -> Result<Option<String>, String> {
     let parsed = tauri::Url::parse(&url).map_err(|_| "Invalid Genius URL")?;
-    if parsed.scheme() != "https" || parsed.host_str() != Some("genius.com") || !url.starts_with("https://genius.com/") {
+    let allowed = |u: &tauri::Url| u.scheme() == "https" && u.host_str() == Some("genius.com")
+        && u.port().is_none() && u.username().is_empty() && u.password().is_none();
+    if !allowed(&parsed) || !(parsed.path() == "/search" || parsed.path().ends_with("-lyrics")) {
         return Err("Invalid Genius URL".into());
     }
-    open_external(parsed.as_str())
+    // Remote content has no main-window capability. The user can complete
+    // Genius verification here without giving the site an app bridge.
+    let reader = tauri::WebviewWindowBuilder::new(&app, "genius", tauri::WebviewUrl::External(parsed))
+        .title("Genius · Undertone Beta")
+        .inner_size(540.0, 720.0)
+        .center()
+        .on_navigation(allowed)
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .build().map_err(|_| "Could not open Genius")?;
+    let (send, mut receive) = tokio::sync::mpsc::channel(1);
+    let mut result = None;
+    for _ in 0..180 {
+        if app.get_webview_window("genius").is_none() || app.get_webview_window("main").is_none() { break; }
+        let sender = send.clone();
+        let _ = reader.eval_with_callback(include_str!("../../web/genius-reader.js"), move |json| {
+            if let Ok(text) = serde_json::from_str::<String>(&json) {
+                if !text.is_empty() && text.len() <= 192000 { let _ = sender.try_send(text); }
+            }
+        });
+        if let Ok(Some(text)) = tokio::time::timeout(Duration::from_secs(1), receive.recv()).await {
+            result = Some(text);
+            break;
+        }
+    }
+    let _ = reader.destroy();
+    Ok(result)
 }
 
 #[tauri::command]
@@ -115,13 +147,4 @@ pub fn spotify_help() -> Result<(), String> {
 #[tauri::command]
 pub fn github_sign_in() -> Result<(), String> {
     open_external("https://github.com/login/device")
-}
-
-#[tauri::command]
-pub fn audius_policy(document: String) -> Result<(), String> {
-    match document.as_str() {
-        "terms" => open_external("https://audius.co/documents/ApiTerms.pdf"),
-        "privacy" => open_external("https://audius.co/documents/PrivacyPolicy.pdf"),
-        _ => Err("Unknown Audius document".into()),
-    }
 }

@@ -84,7 +84,6 @@ class PlaybackService : Service() {
         private const val NOTIFICATION = 14
         private const val PRELOAD_WINDOW_MS = 20_000L
         private val MONOCHROME_ID = Regex("[0-9]{17,20}")
-        private val AUDIUS_ID = Regex("[A-Za-z0-9]{1,100}")
     }
 
     // The same load can move from the queue to the foreground while it is still resolving or buffering.
@@ -232,7 +231,7 @@ class PlaybackService : Service() {
 
     private fun validSource(value: String): Boolean {
         val uri = Uri.parse(value)
-        if (uri.scheme == "https") return uri.host == "apiv2.monochrome.st" || uri.host?.endsWith(".googlevideo.com") == true || uri.host == "discoveryprovider.audius.co"
+        if (uri.scheme == "https") return uri.host == "apiv2.monochrome.st" || uri.host?.endsWith(".googlevideo.com") == true
         if (uri.scheme != null) return false
         val file = File(value)
         return listOf("audio", "downloads").any { file.canonicalPath.startsWith(File(filesDir, it).canonicalPath + File.separator) } && file.isFile
@@ -261,12 +260,9 @@ class PlaybackService : Service() {
     private fun playbackUri(track: JSONObject, offlineOnly: Boolean): String? {
         val id = track.optString("remoteId")
         val source = track.optString("source")
-        if (source == "audius" && AUDIUS_ID.matches(id)) {
-            return if (offlineOnly) null else "https://discoveryprovider.audius.co/v1/tracks/$id/stream?app_name=UndertonePersonal"
-        }
         if (source == "monochrome" && MONOCHROME_ID.matches(id)) {
             // An existing download still goes through the engine's complete-file and format checks.
-            if (!File(filesDir, "downloads/$id.flac").isFile) {
+            if (!File(filesDir, "downloads/$id.flac").isFile && !File(filesDir, "navidrome.json").isFile) {
                 if (offlineOnly) return null
                 val access = runCatching { JSONObject(File(cacheDir, "music/playback-session.json").readText()) }.getOrNull()
                 if (access == null || access.optLong("expires") <= System.currentTimeMillis() / 1000)

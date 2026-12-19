@@ -16,6 +16,27 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
   let rows = [], active = -1, tabStop, following = true;
   let length = 0, loading = false, scrubbing = false;
 
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let segments = [], anchor = 0, sampled = 0, frame = 0, running = false, previousFrame = 0;
+
+  // Native players send positions a few times per second. Interpolate only
+  // between samples and stop when hidden, paused, seeking or buffering.
+  function paintWords(now) {
+    frame = 0;
+    if (!isOpen() || !segments[active] || document.hidden || !scroller.clientHeight) return;
+    const age = Math.max(0, now - sampled);
+    if (running && age < 450 && !reduce.matches) frame = requestAnimationFrame(paintWords);
+    if (now - previousFrame < 30 && frame) return;
+    previousFrame = now;
+    const position = anchor + (running && !scrubbing && !reduce.matches ? Math.min(age, 350) / 1000 : 0);
+    for (const { span, start, end } of segments[active] || []) {
+      const percent = Math.round(Math.max(0, Math.min(1, (position - start) / (end - start))) * 100);
+      if (span.fill === percent) continue;
+      span.fill = percent;
+      span.style.setProperty('--sung', percent + '%');
+    }
+  }
+
   function center(row, animate) {
     if (!row || !scroller.clientHeight) return;
     const viewport = scroller.getBoundingClientRect();
@@ -36,12 +57,14 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
   function readManually() {
     if (!following || !rows.length) return;
     following = false;
+    scroller.classList.add('reading-manually');
     follow.hidden = false;
     scroller.scrollTo({ top: scroller.scrollTop, behavior: 'auto' });
   }
 
   function resumeFollowing() {
     following = true;
+    scroller.classList.remove('reading-manually');
     follow.hidden = true;
     const row = rows[active] || tabStop;
     setTabStop(row);
@@ -79,6 +102,7 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
       if (!row || !seekPlayback(Number(row.dataset.time))) return;
       // A tap can target the current line after manual scrolling, too.
       following = true;
+      scroller.classList.remove('reading-manually');
       follow.hidden = true;
       setTabStop(row);
       center(row, true);
@@ -126,16 +150,20 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     render({ kind: 'loading' });
   }
 
-  function render({ kind, lines, text, storageFailed, provider, copyright, geniusURL, matched, needsKey }) {
+  function render({ kind, lines, text, storageFailed, provider, copyright, geniusURL, matched, reason }) {
     if (!isOpen()) return;
     const status = find('.lyrics-status');
     const load = find('.lyrics-load');
     const note = find('.lyrics-note');
     const hasLyrics = kind === 'timed' || kind === 'plain';
+    cancelAnimationFrame(frame);
+    frame = 0;
+    segments = [];
     rows = [];
     active = -1;
     tabStop = null;
     following = true;
+    scroller.classList.remove('reading-manually');
     follow.hidden = true;
     status.textContent = notices[kind] ? tr(notices[kind]) : '';
     status.hidden = !status.textContent;
@@ -151,11 +179,13 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     find('.lyrics-credit').textContent = [provider, copyright].filter(Boolean).join(' · ');
     const genius = find('.genius-link');
     genius.hidden = !geniusURL;
-    find('.lyrics-config').hidden = !geniusURL && kind !== 'error';
+    find('.lyrics-config').hidden = !['token', 'invalid'].includes(reason) && kind !== 'error';
     if (geniusURL) {
-      status.textContent = tr(needsKey ? 'Connect Musixmatch for in-app lyrics.' : matched ? 'Lyrics available on Genius' : 'No lyrics found for this recording.');
+      if (reason === 'token') status.textContent = tr('Add a Genius token for automatic song matching, or choose a song manually.');
+      if (reason === 'invalid') status.textContent = tr('Genius rejected this token. Check it in Lyrics settings.');
+      if (reason === 'page') status.textContent = tr('Continue on Genius to load the lyrics here.');
       genius.dataset.url = geniusURL;
-      genius.textContent = tr(matched ? 'Open on Genius' : 'Search Genius');
+      genius.textContent = tr(matched ? 'Continue with Genius' : 'Search Genius');
     }
 
     if (kind === 'timed') {
@@ -169,7 +199,15 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
         row.tabIndex = -1;
         row.dataset.lineIndex = String(index);
         row.dataset.time = String(line.time);
-        row.textContent = line.text;
+        if (line.words?.length) {
+          segments[index] = line.words.map(([start, end, text]) => {
+            const span = document.createElement('span');
+            span.className = 'lyric-word';
+            span.textContent = text;
+            row.append(span);
+            return { span, start, end };
+          });
+        } else row.textContent = line.text;
         row.setAttribute('aria-label', formatTime(line.time) + ' · ' + line.text);
         fragment.append(row);
         return row;
@@ -186,8 +224,12 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     scroller.scrollTop = 0;
   }
 
-  function highlight(index) {
-    if (!isOpen() || active === index) return;
+  function highlight(index, position) {
+    if (!isOpen()) return;
+    anchor = position;
+    sampled = performance.now();
+    if (segments[index] && !frame) frame = requestAnimationFrame(paintWords);
+    if (active === index) return;
     const old = active;
     rows[old]?.removeAttribute('aria-current');
     active = index;
@@ -203,6 +245,7 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
   function playback(playing, busy) {
     if (!isOpen()) return;
     loading = busy;
+    running = playing && !busy;
     play.querySelector('use').setAttribute('href', playing ? '#i-pause' : '#i-play');
     play.setAttribute('aria-label', tr(playing ? 'Pause' : 'Play'));
     play.setAttribute('aria-busy', String(busy));

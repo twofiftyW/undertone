@@ -245,7 +245,7 @@ fn validate_source(value: &str, audio_directory: &Path) -> Result<(), String> {
     if let Ok(url) = tauri::Url::parse(value) {
         let host = url.host_str().unwrap_or("");
         if url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
-            && (host == "apiv2.monochrome.st" || host == "tracks.monochrome.st" || host.ends_with(".googlevideo.com") || host.ends_with(".audius.co")) {
+            && (host == "apiv2.monochrome.st" || host == "tracks.monochrome.st" || host.ends_with(".googlevideo.com")) {
             return Ok(());
         }
     }

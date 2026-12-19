@@ -59,7 +59,7 @@ class MainActivity : Activity() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse? {
                 val response = loader.shouldInterceptRequest(request.url)
                 if (response != null && request.url.path == "/assets/index.html") {
-                    response.responseHeaders = mapOf("Content-Security-Policy" to "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; media-src 'self' blob: https:; connect-src 'self' https://discoveryprovider.audius.co https://api.audius.co https://*.workers.dev; object-src 'none'; frame-src 'none'; base-uri 'self'")
+                    response.responseHeaders = mapOf("Content-Security-Policy" to "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; media-src 'self' blob: https:; connect-src 'self' https://*.workers.dev; object-src 'none'; frame-src 'none'; base-uri 'self'")
                 }
                 return response
             }
@@ -198,6 +198,13 @@ class DeviceBridge(private val context: Context, private val callback: (String, 
 
     @JavascriptInterface fun request(id: String, operation: String, args: String) {
         if (!Regex("[a-z0-9-]{1,60}").matches(id) || args.length > 2 * 1024 * 1024) return
+        if (operation == "genius_page") {
+            (context as? MainActivity)?.runOnUiThread {
+                val url = runCatching { JSONObject(args).getString("url") }.getOrDefault("")
+                geniusReader(context, url) { response -> callback(id, response) }
+            }
+            return
+        }
         if (operation == "playback_check") {
             (context as? MainActivity)?.runOnUiThread {
                 playbackCheck(context) { response -> callback(id, response) }
@@ -285,23 +292,6 @@ class DeviceBridge(private val context: Context, private val callback: (String, 
     @JavascriptInterface fun endImport(token: String): String = reply { importJob(token).deleteRecursively() }
     @JavascriptInterface fun spotifyHelp(): String = reply {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.spotify.com/account/privacy/")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
-    }
-
-    @JavascriptInterface fun audiusPolicy(document: String): String = reply {
-        val url = when (document) {
-            "terms" -> "https://audius.co/documents/ApiTerms.pdf"
-            "privacy" -> "https://audius.co/documents/PrivacyPolicy.pdf"
-            else -> throw IllegalArgumentException("Unknown Audius document")
-        }
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        true
-    }
-
-    @JavascriptInterface fun geniusPage(url: String): String = reply {
-        val uri = Uri.parse(url)
-        require(url.startsWith("https://genius.com/") && uri.host == "genius.com")
-        context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        true
     }
 
     @JavascriptInterface fun githubSignIn(): String = reply {

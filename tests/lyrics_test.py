@@ -20,7 +20,7 @@ class ProviderTest(unittest.TestCase):
         self.root = Path(temp.name)
         env = patch.dict(os.environ, UNDERTONE_DOWNLOAD_DIR=str(self.root / 'downloads'),
                          UNDERTONE_CACHE_DIR=str(self.root / 'cache'),
-                         MUSIXMATCH_API_KEY='', GENIUS_ACCESS_TOKEN='')
+                         GENIUS_ACCESS_TOKEN='')
         env.start()
         self.addCleanup(env.stop)
         self.args = dict(key='abc', artist='Night Shift', title='Lights', duration=87)
@@ -28,33 +28,49 @@ class ProviderTest(unittest.TestCase):
     def lookup(self, **kw):
         return backend.dispatch('lyrics', {**self.args, **kw})
 
-    def test_device_keys_and_timing(self):
-        self.assertEqual(self.lookup(saveKeys=True, musixmatch='test', genius='test'),
-                         {'musixmatch': True, 'genius': True})
+    def test_device_token_and_genius(self):
+        self.assertEqual(self.lookup(saveKeys=True, genius='test'), {'genius': True})
         self.assertEqual((self.root / 'lyrics-keys.json').stat().st_mode & 0o077, 0)
-        record = {'message': {'header': {'status_code': 200},
-                              'body': {'subtitle': {'subtitle_body': '[00:02.03]First'}}}}
-        with patch('lyrics.request', return_value=record) as get:
-            self.assertEqual(self.lookup()['syncedLyrics'], '[00:02.03]First')
-            get.assert_called_once()
-            self.assertTrue(get.call_args.args[0].endswith('matcher.subtitle.get'))
-        self.assertFalse(self.lookup(saveKeys=True, musixmatch='', genius='')['musixmatch'])
-
-    def test_plain_fallback(self):
-        record = {'message': {'header': {'status_code': 200}, 'body': {'lyrics': {'lyrics_body': 'First'}}}}
-        with patch.dict(os.environ, MUSIXMATCH_API_KEY='test'), patch('lyrics.request', side_effect=[{}, record]):
-            self.assertEqual(self.lookup()['plainLyrics'], 'First')
-
-    def test_genius_fallback_and_url_validation(self):
         hit = dict(title='Lights', primary_artist={'name': 'Night Shift'}, url='https://genius.com/Night-shift-lights-lyrics')
         response = {'response': {'hits': [{'type': 'song', 'result': hit}]}}
-        with patch.dict(os.environ, MUSIXMATCH_API_KEY='test', GENIUS_ACCESS_TOKEN='demo'), patch(
-                'lyrics.request', side_effect=[lyrics.requests.Timeout(), {}, response]) as get:
-            self.assertEqual(self.lookup()['geniusURL'], hit['url'])
-            self.assertEqual(get.call_args.args[0], 'https://api.genius.com/search')
-        hit['url'] = 'https://example.org/song'
-        with patch.dict(os.environ, GENIUS_ACCESS_TOKEN='demo'), patch('lyrics.request', return_value=response):
-            self.assertFalse(self.lookup()['matched'])
+        page = b'<div data-lyrics-container="true">First<br>Second<span data-exclude-from-selection>UI</span></div>'
+        with patch('lyrics.request', side_effect=[(404,b'')]*3 + [(200,json.dumps(response)), (200,page)]) as get:
+            result = self.lookup()
+            self.assertEqual(result['plainLyrics'], 'First\nSecond')
+            self.assertEqual(result['provider'], 'Genius')
+            self.assertEqual(get.call_args_list[-2].args[0], 'https://api.genius.com/search')
+            self.assertEqual(get.call_args.args, (hit['url'],))
+        hit['url'] = 'https://example.org/song-lyrics'
+        self.assertIsNone(lyrics.match_song(response['response']['hits'],'Lights','Night Shift'))
+        self.assertFalse(self.lookup(saveKeys=True, genius='')['genius'])
+
+    def test_ttml_offline_and_no_token(self):
+        doc = '<tt xmlns="urn:tt"><body dur="1:27.0"><div><p begin="1.5" end="4"><span begin="1.5" end="2">Two</span> <span begin="2" end="4">words</span></p></div></body></tt>'
+        with patch('lyrics.request', return_value=(200,json.dumps(dict(ttml=doc)))) as get:
+            result = self.lookup()
+            self.assertEqual(result['timedLines'][0]['words'], [[1.5,2,'Two '],[2,4,'words']])
+            self.assertEqual(self.lookup(cacheOnly=True), result)
+            self.assertEqual(self.lookup(), result)
+            get.assert_called_once()
+
+    def test_qq_fallback(self):
+        doc = '<QrcInfos><Lyric_1 LyricContent="[2350,800]One(2350,200) (2550,100)two(2650,500)"/></QrcInfos>'
+        with patch('lyrics.request', side_effect=[(401,b''),(200,json.dumps({'lyrics':doc}))]) as get:
+            row = self.lookup()['timedLines'][0]
+            self.assertEqual(row['text'],'One two')
+            self.assertEqual(row['words'][-1], [2.65,3.15,'two'])
+            self.assertIn('/qq/getLyrics',get.call_args.args[0])
+
+    def test_lrc_fallback_exact_duration(self):
+        song = dict(artistName='Night Shift', trackName='Lights',duration=87,syncedLyrics='[00:02.03]First')
+        doc = [dict(song, duration=224, syncedLyrics='[00:02]Wrong mix'), song]
+        with patch('lyrics.request', side_effect=[lyrics.requests.Timeout(),(200,b'{}'),(200,json.dumps(doc))]):
+            self.assertEqual(self.lookup()['syncedLyrics'], song['syncedLyrics'])
+
+    def test_manual_genius_offline(self):
+        with patch('lyrics.request', side_effect=AssertionError('unexpected network')):
+            self.lookup(confirmedText='Manually selected')
+            self.assertEqual(self.lookup(cacheOnly=True)['plainLyrics'], 'Manually selected')
 
     def test_preserve_offline_cache(self):
         import hashlib
