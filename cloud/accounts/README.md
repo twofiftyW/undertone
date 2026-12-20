@@ -37,9 +37,15 @@ opens GitHub in the system browser to authorize sign-in.
 
 The first account signed in on a device starts with its existing library.
 Later changes sync after edits, when the app reconnects or comes to the
-foreground, and every 15 seconds while visible. Playlist order, repeated tracks,
+foreground, and every six seconds while visible. Playlist order, repeated tracks,
 likes, followed artists, recent listening, and portable settings are included. Imported tracks can appear on other
 devices as metadata. Downloaded or imported audio files, local paths, credentials, and volume are device-specific.
+
+The client saves incoming revisions before uploading local changes. Large uploads use gzip on compatible devices. The Worker limits the decompressed data to 24 MiB. Older clients can still send plain snapshots.
+
+## Genius matching
+
+Store `GENIUS_ACCESS_TOKEN` as a Worker secret when deploying. Authenticated requests to `POST /v1/genius` send only the artist and song title in the body. The endpoint returns song metadata and rate-limits searches by account. Keep the token out of app packages and source control.
 
 Signing out returns to the login screen. Pending local edits are restored when the same account signs back in.
 

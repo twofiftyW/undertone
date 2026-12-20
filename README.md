@@ -1,6 +1,6 @@
 # Undertone
 
-A personal music player for Linux, Windows, and Android. **Undertone 0.1.5 Beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64.
+A personal music player for Linux, Windows, and Android. **Undertone 0.1.6 Beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64.
 
 Songs, artists, albums, and release tracks use Monochrome. Linux playback uses mpv with its own **Undertone** mixer identity, so another mpv application’s saved mute/volume settings do not silence this app. The app follows your system’s default output. Only one Undertone instance runs in a desktop session.
 
@@ -8,7 +8,7 @@ Songs, artists, albums, and release tracks use Monochrome. Linux playback uses m
 
 - **Linux:** Extract the `linux-x86_64.tar.gz` archive, then run `./install-linux.sh` from its `linux` folder. Open Undertone Beta from your app launcher. In a source checkout, `./run.sh` opens the packaged Linux build.
 - **Windows:** Extract the entire `windows-x64.zip` archive and run `Undertone.exe` inside the Undertone folder. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is required. Python and the music engine are included.
-- **Android:** Install Undertone 0.1.5 Beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
+- **Android:** Install Undertone 0.1.6 Beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
 
 Large collections keep their full scroll range on all three platforms. The app renders the visible tracks and nearby rows as you scroll.
 
@@ -88,6 +88,8 @@ The app adds no advertising or analytics. Online search, artwork, matching, and 
 
 ## Playlists and queue
 
+**Liked Songs → Clear likes** asks for confirmation before removing your likes across synced devices. Playlists, downloads and imported audio stay in your library.
+
 Library and sidebar playlists automatically put **pinned playlists first**, followed by the playlists you most recently played. Playing a playlist, including a song selected inside it, moves it up among the unpinned playlists. Use the pin button on a Library playlist card or **Pin playlist / Unpin** inside its page. Pin choices and playback history are saved, including Android playback while the interface is in the background. Copying the PC library preserves existing phone pin choices and recent playback.
 
 Open the queue using its player button. On a small phone screen, expand Now playing first to reach that button. Drag entries to reorder them, or use the **up/down arrows** on either platform. Moving entries keeps the playing occurrence and its playback position, even with repeated songs. Use **×** to remove another queued entry without deleting it from its playlist.
@@ -108,7 +110,7 @@ Animations follow the display callbacks supplied by the system WebView. The refr
 
 Timed lyrics use Better Lyrics (TTML), then QQ via Better Lyrics, then LRCLIB. The player highlights syllables or words when timestamps are available and follows whole lines for LRC. Open Lyrics while online to cache successful results locally for offline playback. Existing saved lyrics stay readable.
 
-**Playback → Lyrics settings** accepts an optional [Genius client access token](https://genius.com/api-clients) for automatic matching when the timed providers miss. Desktop users can also set `GENIUS_ACCESS_TOKEN`. Genius supplies plain text. Choose **Continue with Genius** to complete any verification or **Search Genius** to pick the recording manually. Tokens stay on this device, outside library sync.
+When timed providers miss, signed-in users get Genius song matching automatically. The account service sends the artist and title to Genius and returns song metadata. Undertone loads the matching page for plain lyrics. Choose **Continue with Genius** for verification or **Search Genius** to pick a recording. You can override matching with a personal token in **Playback → Lyrics settings**. Personal tokens stay on the device.
 
 **Playback → Navidrome** connects an existing Navidrome server. In Navidrome, create a key under **Players & API keys** for each device. Enter the HTTPS server address (including any base path) and key in Undertone. HTTP is accepted only on localhost. The key stays in local app data. Use the same server on devices that share songs. Undertone does not host your files.
 
@@ -156,6 +158,6 @@ To build the Android release, run `python3 scripts/android_setup.py` once. Set `
 
 ## Build Windows
 
-On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.1.5-beta-windows-x64.zip`.
+On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.1.6-beta-windows-x64.zip`.
 
 The expected Android signing certificate SHA-256 is `ea5712d23e62568ceb43333a670275ed50777187fc7c52ce89ad4b8a516b2dfb`. The build helper also reads the original keystore from `.private/android-signing.p12` and the password from `.private/android-signing-password`. Git ignores the `.private` directory. Restrict access to it to the Windows account or Unix user that signs the release. User libraries and downloaded music are stored separately from the app.

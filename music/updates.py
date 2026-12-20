@@ -54,7 +54,8 @@ def github(session, path, accept, *, stream=False):
 
 
 def latest_release(session, current, platform):
-    with github(session, "?per_page=100", "application/vnd.github+json") as response:
+    with github(session, "?per_page=10" if platform == "android" else "?per_page=100",
+                "application/vnd.github+json") as response:
         response.raise_for_status()
         return select_release(response.json(), current, platform)
 
@@ -92,6 +93,66 @@ def download_release(session, offer, destination):
             response.raise_for_status()
             raise ValueError("GitHub did not provide the update file.")
         write_verified(response, offer, destination)
+
+
+def download_android(session, offer, target):
+    """Retry a public APK from the last written byte, then verify the entire file."""
+    import requests
+
+    version, size = offer["version"], offer["size"]
+    partial = target.with_name(f"update-{offer['sha256']}.part")
+    for stale in target.parent.glob("update-*.part"):
+        if stale != partial and re.fullmatch(r"update-[0-9a-f]{64}\.part", stale.name):
+            stale.unlink(missing_ok=True)
+    public = f"https://github.com/twofiftyW/undertone/releases/download/v{version}/Undertone-{version}-android.apk"
+    for attempt in range(4):
+        offset = partial.stat().st_size if partial.exists() else 0
+        if offset > size:
+            partial.unlink()
+            offset = 0
+        try:
+            if offset < size:
+                url = public if attempt % 2 == 0 else RELEASES + "/assets/" + str(offer["id"])
+                headers = {"Accept": "application/octet-stream", "Accept-Encoding": "identity",
+                           "User-Agent": "Undertone-Updater"}
+                if offset:
+                    headers["Range"] = f"bytes={offset}-"
+                for _ in range(4):
+                    with session.get(url, headers=headers, timeout=(10, 25), stream=True,
+                                     allow_redirects=False) as response:
+                        if response.is_redirect:
+                            url = response.headers["Location"]
+                            address = urlparse(url)
+                            if address.scheme != "https" or address.netloc not in ASSET_HOSTS:
+                                raise ValueError("GitHub did not provide the update file.")
+                            continue
+                        if response.status_code == 206:
+                            if response.headers.get("Content-Range") != f"bytes {offset}-{size - 1}/{size}":
+                                raise ValueError("GitHub did not provide the update file.")
+                        elif response.status_code == 200:
+                            offset = 0  # CDN ignored Range, start over safely.
+                        else:
+                            response.raise_for_status()
+                            raise ValueError("GitHub did not provide the update file.")
+                        with partial.open("ab" if offset else "wb") as file:
+                            for block in response.iter_content(64 * 1024):
+                                if file.tell() + len(block) > size:
+                                    raise ValueError("The update download failed its integrity check. Try again.")
+                                file.write(block)
+                        break
+            if partial.exists() and partial.stat().st_size == size:
+                with partial.open("rb") as file:
+                    if hashlib.file_digest(file, "sha256").hexdigest() != offer["sha256"]:
+                        partial.unlink()
+                        raise ValueError("The update download failed its integrity check. Try again.")
+                partial.replace(target)
+                return
+        except requests.RequestException:
+            if attempt == 3:
+                raise
+        if attempt < 3:
+            time.sleep(2 ** attempt)
+    raise ValueError("Update interrupted. Tap Install update to resume.")
 
 
 def unpack_desktop(archive, destination, platform):
@@ -159,12 +220,12 @@ def request(operation, current, platform, value="", destination=""):
             session.auth = lambda request: request
             offer = latest_release(session, current, platform)
             if operation == "check":
-                return {"update": offer and {"version": offer["version"]}}
+                return {"update": offer and {"version": offer["version"], "size": offer["size"]}}
             if operation != "install" or not offer or offer["version"] != value:
                 raise ValueError("The available release changed. Check for updates again.")
             target = Path(destination)
             if platform == "android":
-                download_release(session, offer, target)
+                download_android(session, offer, target)
             else:
                 archive = target / "release.archive"
                 download_release(session, offer, archive)

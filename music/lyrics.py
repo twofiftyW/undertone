@@ -317,22 +317,25 @@ def lookup(args):
                             dict(record, provider='Genius'))
     if previous and not args.get('refreshSync'):
         return dict(previous, refreshSync=True)
-    result = synced(title, artist, str(args.get('album') or '')[:350], int(args.get('duration') or 0))
+    hits = args.get('geniusHits')
+    result = None if isinstance(hits, list) else synced(title, artist, str(args.get('album') or '')[:350], int(args.get('duration') or 0))
     if result:
         return store_record(path, result)
     if previous:
         return previous
     query = artist + ' ' + title
     fallback = {'geniusURL': 'https://genius.com/search?q=' + quote(query, safe=''), 'matched': False}
-    if not token:
-        return dict(fallback, reason='token')
     try:
-        status, body = request('https://api.genius.com/search', {'q': query}, token)
-        if status in (401, 403):
-            return dict(fallback, reason='invalid')
-        if status != 200:
-            return dict(fallback, reason='error')
-        url = match_song(json.loads(body)['response']['hits'], title, artist)
+        if not isinstance(hits, list):
+            if not token:
+                return dict(fallback, reason='token')
+            status, body = request('https://api.genius.com/search', {'q': query}, token)
+            if status in (401, 403):
+                return dict(fallback, reason='invalid')
+            if status != 200:
+                return dict(fallback, reason='error')
+            hits = json.loads(body)['response']['hits']
+        url = match_song(hits, title, artist)
         if not url:
             return fallback
         # The search API returns metadata. Never send its token to the song page.

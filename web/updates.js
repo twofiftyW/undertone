@@ -8,7 +8,7 @@ const checkInterval = 4 * 60 * 60 * 1000;
 export function appUpdates({ platform, native, dialog, openDialog, closeDialog, dialogTop, settingsHeader, toast, flush }) {
   const badge = document.querySelector('#update-available');
   const invoke = (operation, value) => native.invoke('app_update', { operation, value });
-  const displayVersion = value => value === '0.1.5-beta' ? '0.1.5 Beta' : value === '0.1.4-beta.1' ? '0.1.4.1 Beta' : value;
+  const displayVersion = value => value === '0.1.6-beta' ? '0.1.6 Beta' : value === '0.1.4-beta.1' ? '0.1.4.1 Beta' : value;
   const label = (text, vars) => h(tr(text, vars));
   const errorMessage = error => tr(String(error?.message || error));
   const skipPrompt = () => localStorage.getItem(skipPromptKey) === 'true';
@@ -60,6 +60,7 @@ export function appUpdates({ platform, native, dialog, openDialog, closeDialog, 
         if (manual) settings(offer ? tr("Update available") : tr("You’re up to date."));
       } else maybePrompt();
     } catch (error) {
+      lastCheck = 0;
       if (manual && dialog.open && dialog.dataset.kind === 'update-settings') settings(errorMessage(error));
     } finally {
       checking = null;
@@ -107,6 +108,20 @@ export function appUpdates({ platform, native, dialog, openDialog, closeDialog, 
         installing = true;
         renderOffer();
         openDialog(`${dialogTop(tr("Installing update"))}<p class="dialog-description" role="status">${label("Downloading and installing Undertone {version}…", { version: offer.version })}</p>`, 'update-installing');
+        let timer;
+        const status = dialog.querySelector('[role=status]');
+        if (platform === 'android' && offer.size) {
+          timer = setInterval(async () => {
+            if (!status.isConnected) return;
+            try {
+              const { bytes, confirm } = await invoke('progress');
+              const percent = Math.floor(bytes / offer.size * 100);
+              if (confirm) status.textContent = tr('Confirm the update in Android.');
+              else if (percent >= 100) status.textContent = tr('Verifying update…');
+              else if (bytes) status.textContent = tr('Downloading update · {percent}%', { percent });
+            } catch { /* The install request reports errors. */ }
+          }, 600);
+        }
         try {
           await flush();
           await invoke('install', offer.version);
@@ -114,6 +129,7 @@ export function appUpdates({ platform, native, dialog, openDialog, closeDialog, 
           toast(errorMessage(error), 7500);
           if (dialog.dataset.kind === 'update-installing') closeDialog();
         } finally {
+          clearInterval(timer);
           installing = false;
           renderOffer();
         }

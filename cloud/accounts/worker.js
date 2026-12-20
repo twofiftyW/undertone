@@ -11,7 +11,7 @@ const headers = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, If-Match, If-None-Match',
-  'Access-Control-Expose-Headers': 'ETag',
+  'Access-Control-Expose-Headers': 'ETag, X-Library-Revision',
   'Access-Control-Max-Age': '86400',
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff'
@@ -19,7 +19,7 @@ const headers = {
 
 const json = (value, status = 200) => Response.json(value, { status, headers });
 const failure = (error, status) => json({ error }, status);
-const empty = (status, etag) => new Response(null, { status, headers: etag ? { ...headers, ETag: etag } : headers });
+const empty = (status, etag) => new Response(null, { status, headers: etag ? { ...headers, ETag: etag, 'X-Library-Revision': etag } : headers });
 const tag = revision => '"' + revision + '"';
 
 class BodyTooLarge extends Error {}
@@ -181,7 +181,7 @@ async function getLibrary(request, db, account) {
     FROM accounts LEFT JOIN library_parts ON library_parts.account_id = accounts.id AND library_parts.revision = accounts.revision
     WHERE accounts.id = ? ORDER BY library_parts.part`).bind(account.id).all();
   return new Response(results.map(part => part.body || '').join(''), {
-    headers: { ...headers, 'Content-Type': 'text/plain; charset=utf-8', ETag: tag(results[0].revision) }
+    headers: { ...headers, 'Content-Type': 'text/plain; charset=utf-8', ETag: tag(results[0].revision), 'X-Library-Revision': tag(results[0].revision) }
   });
 }
 
@@ -189,7 +189,16 @@ async function putLibrary(request, db, account) {
   const etag = request.headers.get('If-Match') || '';
   if (!etag.startsWith('"') || !etag.endsWith('"') || !REVISION.test(etag.slice(1, -1))) return failure('invalid_request', 400);
   if (etag !== tag(account.revision)) return empty(412);
-  const body = await readBody(request, LIBRARY_LIMIT);
+  let body;
+  try {
+    const source = request.headers.get('Content-Type') === 'application/gzip' && request.body
+      ? { headers: request.headers, body: request.body.pipeThrough(new DecompressionStream('gzip')) }
+      : request;
+    body = await readBody(source, LIBRARY_LIMIT);
+  } catch (error) {
+    if (error instanceof BodyTooLarge) throw error;
+    return failure('invalid_request', 400);
+  }
   if (!body) return failure('invalid_request', 400);
   const revision = crypto.randomUUID();
   const statements = [
@@ -213,6 +222,25 @@ async function putLibrary(request, db, account) {
   return updated.meta.changes ? empty(204, tag(revision)) : empty(412);
 }
 
+// Only authenticated searches reach Genius. The provider key stays in a Worker secret.
+async function geniusSearch(request, env, account) {
+  if (!env.GENIUS_ACCESS_TOKEN) return failure('unavailable', 503);
+  if (env.GENIUS_LIMIT && !(await env.GENIUS_LIMIT.limit({ key: account.id })).success) return failure('try_later', 429);
+  const query = (await readBody(request, 4096)).trim();
+  if (!query || query.length > 1500) return failure('invalid_request', 400);
+  const url = new URL('https://api.genius.com/search');
+  url.searchParams.set('q', query);
+  const response = await fetch(url, {
+    headers: { Authorization: 'Bearer ' + env.GENIUS_ACCESS_TOKEN, Accept: 'application/json' },
+    signal: AbortSignal.timeout(8000), redirect: 'manual'
+  });
+  if (!response.ok) return failure('unavailable', 502);
+  const hits = (await response.json()).response?.hits || [];
+  return json({ hits: hits.filter(hit => hit.type === 'song').slice(0, 10).map(({ result }) => ({
+    type: 'song', result: { title: result.title, url: result.url, primary_artist: { name: result.primary_artist?.name } }
+  })) });
+}
+
 async function route(request, env) {
   const path = new URL(request.url).pathname;
   const method = request.method;
@@ -223,13 +251,14 @@ async function route(request, env) {
     if (env.SIGN_IN_LIMIT && !(await env.SIGN_IN_LIMIT.limit({ key })).success) return failure('try_later', 429);
     return path === '/v1/sign-in' ? startSignIn(env) : passwordSignIn(request, env, path === '/v1/register');
   }
-  if (!['/v1/sign-in/poll', '/v1/session', '/v1/library'].includes(path)) return failure('not_found', 404);
+  if (!['/v1/sign-in/poll', '/v1/session', '/v1/library', '/v1/genius'].includes(path)) return failure('not_found', 404);
   const token = /^Bearer (\w+)$/.exec(request.headers.get('Authorization') || '')?.[1] || '';
   if (!TOKEN.test(token)) return failure('signed_out', 401);
   const tokenHash = await hash(token);
   if (method === 'POST' && path === '/v1/sign-in/poll') return pollSignIn(env, tokenHash);
   const account = await session(env.DB, tokenHash);
   if (!account) return failure('signed_out', 401);
+  if (method === 'POST' && path === '/v1/genius') return geniusSearch(request, env, account);
   if (method === 'GET' && path === '/v1/session') return json(publicAccount(account, env));
   if (method === 'DELETE' && path === '/v1/session') {
     await env.DB.prepare('DELETE FROM sessions WHERE hash = ?').bind(tokenHash).run();

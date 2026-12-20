@@ -17,6 +17,7 @@ test('color picker, cover pair and EQ extremes', () => {
 
 test('two devices sync on launch, edits and resume with edge-compressed ETags', async t => {
   assert.throws(() => libraryRevision('W/"unrelated"'));
+  let offlineUpload = false;
   let revision = '"0"', body = '', writes = 0;
   const user = { id: '1', login: 'test' };
   const globals = ['window','document','localStorage','fetch','setInterval'];
@@ -35,6 +36,7 @@ test('two devices sync on launch, edits and resume with edge-compressed ETags', 
   globalThis.fetch = async (url, opts) => {
     if (url.endsWith('session')) return Response.json(user);
     if (opts.method === 'PUT') {
+      if (offlineUpload) throw new Error('offline');
       if (opts.headers.get('If-Match') !== revision) return new Response(null,{status:412});
       body = opts.body;
       revision = '"' + crypto.randomUUID() + '"';
@@ -77,4 +79,20 @@ test('two devices sync on launch, edits and resume with edge-compressed ETags', 
   await waitFor(()=>!phone.liked.length);
   assert.equal(pc.downloads.x.nativePath,'/private/song.flac');
   assert.equal(phone.playlists[0].name, 'Morning');
+
+  // A phone with its own local edits must show incoming songs even if
+  // uploading the combined library fails. Retry without dropping either side.
+  const third = emptyLibrary();
+  third.liked = ['y'];
+  third.tracks.y = { id: 'y', title: 'Y', artist: 'A', source: 'monochrome' };
+  offlineUpload = true;
+  const tablet = await device(third, 'android');
+  await waitFor(() => third.playlists.length === 1);
+  assert.deepEqual(third.liked, ['y']);
+  assert.equal(third.cloud.accounts[user.id].base.liked.length, 0);
+  offlineUpload = false;
+  tablet.actions['account-sync']();
+  await waitFor(() => writes === 4);
+  assert.deepEqual(JSON.parse(body).liked, ['y']);
+  assert.equal(JSON.parse(body).playlists[0].name, 'Morning');
 });

@@ -10,7 +10,7 @@ import { tr } from './i18n.js';
 const KEY = 'undertone.account.session';
 const TOKEN = /^[a-f0-9]{64}$/;
 const GITHUB_URL = 'https://github.com/login/device';
-const POLL_INTERVAL = 15000;
+const POLL_INTERVAL = 6000;
 const EDIT_DELAY = 220;
 
 // Compression at the edge can turn the Worker's quoted UUID into a weak
@@ -42,9 +42,17 @@ async function request(path, { token, method = 'GET', body, etag } = {}) {
   const headers = new Headers();
   if (token) headers.set('Authorization', 'Bearer ' + token);
   if (etag) headers.set(method === 'PUT' ? 'If-Match' : 'If-None-Match', etag);
-  if (body !== undefined) headers.set('Content-Type', path === 'library' ? 'text/plain' : 'application/json');
+  if (body !== undefined) headers.set('Content-Type', ['library', 'genius'].includes(path) ? 'text/plain' : 'application/json');
+  if (path === 'library' && method === 'PUT' && body.length >= 32768 && globalThis.CompressionStream) {
+    // Older WebViews can always send the original version-1 JSON.
+    try {
+      const stream = new Blob([body]).stream().pipeThrough(new CompressionStream('gzip'));
+      body = await new Response(stream).arrayBuffer();
+      headers.set('Content-Type', 'application/gzip');
+    } catch { /* Send plain JSON if compression is unavailable. */ }
+  }
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), path === 'library' ? 60000 : 20000);
+  const timeout = setTimeout(() => controller.abort(), path === 'library' ? 30000 : 20000);
   try {
     const reply = await fetch(accountOrigin + '/v1/' + path, {
       method, headers, body, credentials: 'omit', cache: 'no-store', redirect: 'error',
@@ -75,6 +83,7 @@ export function accountSettings({ dialog, dialogTop, openDialog, readLibrary, pe
   let inSync = false;
   let syncQueued = false;
   let remoteCheck = false;
+  let fullPull = false;
   let problem = '';
   let register = false;
   let username = '';
@@ -286,15 +295,16 @@ spellcheck="false" autocomplete="off" data-account-code>`;
     const library = readLibrary();
     if (library.cloud?.active !== id) return;
     const saved = library.cloud.accounts[id];
-    const initial = saved.base || accountSnapshot();
+    let initial = saved.base || accountSnapshot();
     let known;
     if (saved.base && saved.etag) {
       try { known = libraryRevision(saved.etag); } catch { /* Recover with a full pull. */ }
     }
-    if (!remoteCheck && known && sameSnapshot(accountSnapshot(library), initial)) {
+    if (!remoteCheck && !fullPull && known && sameSnapshot(accountSnapshot(library), initial)) {
       dirty = false;
       return;
     }
+    let pull = remoteCheck || !known || fullPull;
     remoteCheck = false;
     inSync = true;
     problem = '';
@@ -314,52 +324,66 @@ spellcheck="false" autocomplete="off" data-account-code>`;
           redisplay();
         }
       }
+      // Persist an incoming revision independently of any outgoing write.
+      // If the phone goes offline mid-upload, the local edits remain a diff
+      // against this exact remote base on the next launch.
+      async function checkpoint(base, etag, next) {
+        const previousTag = saved.etag;
+        const previousBase = saved.base;
+        saved.etag = etag;
+        saved.base = base;
+        if (next) applyAccountSnapshot(readLibrary(), next);
+        try {
+          await persist();
+        } catch (error) {
+          saved.etag = previousTag;
+          saved.base = previousBase;
+          dirty = true;
+          throw error;
+        }
+        initial = base;
+        known = etag;
+        if (next && current === session) onLibraryChange();
+      }
+
       for (let attempt = 0; attempt < 3; attempt++) {
-        const reply = await request('library', { token: current.token, etag: known });
-        if (current !== session) return;
-        if (!reply.ok && reply.status !== 304) readAccountReply(reply);
-        let etag = libraryRevision(reply.headers.get('ETag') || (reply.status === 304 && known));
-        if (reply.status === 304 && !dirty) {
-          retries = 0;
-          lastSync = Date.now();
-          return;
-        }
-        const remote = reply.status === 304 ? initial : decodeSnapshot(reply.text);
-        if (current !== session) return;
-        const before = accountSnapshot(readLibrary());
-        const merged = mergeAccountSnapshots(initial, before, remote);
-        if (!sameSnapshot(merged, remote)) {
-          const savedReply = await request('library', {
-            token: current.token, method: 'PUT', etag, body: encodeSnapshot(merged)
-          });
+        if (pull) {
+          const etagHint = fullPull ? undefined : known;
+          fullPull = false;
+          const reply = await request('library', { token: current.token, etag: etagHint });
           if (current !== session) return;
-          if (savedReply.status === 412) continue;
-          if (!savedReply.ok) readAccountReply(savedReply);
-          etag = libraryRevision(savedReply.headers.get('ETag'));
-        }
-        const latest = accountSnapshot(readLibrary());
-        dirty = false;
-        const next = mergeAccountSnapshots(before, latest, merged);
-        const changed = !sameSnapshot(next, latest);
-        if (changed) {
-          applyAccountSnapshot(readLibrary(), next);
-          onLibraryChange();
-        }
-        if (saved.etag !== etag || changed) {
-          saved.etag = etag;
-          saved.base = merged;
-          try { await persist(); }
-          catch (error) {
-            saved.etag = undefined;
-            saved.base = initial;
-            dirty = true;
-            throw error;
+          if (!reply.ok && reply.status !== 304) readAccountReply(reply);
+          if (reply.status !== 304) {
+            const etag = libraryRevision(reply.headers.get('X-Library-Revision') || reply.headers.get('ETag'));
+            if (!reply.text && etag !== '"0"') throw new Error('offline');
+            const remote = decodeSnapshot(reply.text);
+            const local = accountSnapshot(readLibrary());
+            const merged = mergeAccountSnapshots(initial, local, remote);
+            dirty = !sameSnapshot(merged, remote);
+            await checkpoint(remote, etag, sameSnapshot(local, merged) ? null : merged);
+            if (current !== session) return;
           }
         }
+        if (dirty) {
+          const outgoing = accountSnapshot(readLibrary());
+          if (!sameSnapshot(outgoing, initial)) {
+            const reply = await request('library', {
+              token: current.token, method: 'PUT', etag: known, body: encodeSnapshot(outgoing)
+            });
+            if (current !== session) return;
+            if (reply.status === 412) { pull = true; continue; }
+            if (!reply.ok) readAccountReply(reply);
+            const etag = libraryRevision(reply.headers.get('X-Library-Revision') || reply.headers.get('ETag'));
+            await checkpoint(outgoing, etag);
+            if (current !== session) return;
+          }
+          // Re-read after the network and disk waits. A newer edit must never
+          // be overwritten by the response for an earlier one.
+          dirty = !sameSnapshot(accountSnapshot(readLibrary()), initial);
+          if (dirty) schedule(false, EDIT_DELAY);
+        }
         retries = 0;
-        if (current !== session) return;
         lastSync = Date.now();
-        if (!sameSnapshot(next, merged)) { dirty = true; schedule(false, EDIT_DELAY); }
         return;
       }
       schedule(true, 2500);
@@ -395,7 +419,7 @@ spellcheck="false" autocomplete="off" data-account-code>`;
     storageReady = true;
     gate();
     const check = () => {
-      if (!document.hidden && !inSync) schedule(true);
+      if (!document.hidden) schedule(true);
     };
     setInterval(check, POLL_INTERVAL);
     window.addEventListener('online', check);
@@ -405,7 +429,7 @@ spellcheck="false" autocomplete="off" data-account-code>`;
     window.addEventListener('undertone-resume', check);
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) check();
-      else if (dirty && !inSync) schedule();
+      else if (dirty) { clearTimeout(syncTimer); void sync(); }
     });
     schedule(true);
   }
@@ -413,11 +437,22 @@ spellcheck="false" autocomplete="off" data-account-code>`;
   return {
     open, start, submit: beginSignIn,
     get locked() { return !session; },
-    changed: () => { dirty = true; schedule(false, document.hidden ? 0 : EDIT_DELAY); },
+    async geniusHits({ artist, title }) {
+      if (!session) return [];
+      const reply = await request('genius', {
+        method: 'POST', token: session.token, body: artist.slice(0, 350) + ' ' + title.slice(0, 350)
+      });
+      return readAccountReply(reply).hits;
+    },
+    changed: () => {
+      dirty = true;
+      if (document.hidden) void sync();
+      else schedule(false, EDIT_DELAY);
+    },
     actions: {
       'account-github': () => native.invoke('github_sign_in'),
       'account-cancel': cancelSignIn,
-      'account-sync': () => schedule(true),
+      'account-sync': () => { fullPull = true; schedule(true); },
       'account-out': async () => {
         if (!session || busy) return;
         const current = session;

@@ -29,6 +29,35 @@ class ReleaseUpdates(unittest.TestCase):
         self.assertIsNone(updates.select_release(releases, "0.0.7", "windows"))
         self.assertLess(updates.version_key("0.0.8-rc.2"), updates.version_key("0.0.8"))
 
+    @patch('updates.time.sleep')
+    def test_android_resumes_verified_apk_and_rejects_bad_content(self, sleep):
+        import requests
+        from unittest.mock import MagicMock
+        offer = dict(version='0.1.6-beta', size=6, sha256=hashlib.sha256(b'abcdef').hexdigest(), id=42)
+        session = MagicMock()
+        def response(status, content):
+            reply = MagicMock(status_code=status, is_redirect=False, headers={'Content-Range': 'bytes 3-5/6'})
+            reply.__enter__.return_value = reply
+            reply.iter_content.return_value = content
+            return reply
+
+        def interrupted():
+            yield b'abc'
+            raise requests.ConnectionError('offline')
+
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / 'update.apk'
+            session.get.side_effect = [response(200, interrupted()), response(206, [b'def'])]
+            updates.download_android(session, offer, apk)
+            self.assertEqual(session.get.call_args.kwargs['headers']['Range'], 'bytes=3-')
+            self.assertEqual(apk.read_bytes(), b'abcdef')
+            apk.unlink()
+            session.get.side_effect = [response(200, [b'broken'])]
+            with self.assertRaisesRegex(ValueError, 'integrity check'):
+                updates.download_android(session, offer, apk)
+            self.assertFalse(apk.exists())
+            self.assertFalse(list(Path(directory).glob('*.part')))
+
     def test_corrupted_download_is_rejected(self):
         class Download:
             def raise_for_status(self):
