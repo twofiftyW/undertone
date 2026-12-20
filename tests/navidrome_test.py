@@ -43,6 +43,42 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(navidrome.configure({'disconnect':True}), {'server': ''})
             self.assertIsNone(navidrome.settings())
 
+    def test_account_connection_is_volatile_and_manual_servers_never_receive_session(self):
+        token = 'b' * 64
+        self.addCleanup(navidrome.set_account_session, '')
+        self.assertTrue(navidrome.set_account_session(token))
+        account = navidrome.settings()
+        self.assertEqual(navidrome.configure({}), {'server': ''})
+        self.assertFalse((self.root.parent / 'navidrome.json').exists())
+        with patch('requests.post') as post:
+            response = post.return_value.__enter__.return_value
+            response.status_code = 200
+            response.headers = {}
+            response.iter_content.return_value = [json.dumps({'subsonic-response': {
+                'status': 'ok', 'searchResult3': {'song': [self.song]}}}).encode()]
+            result = backend.dispatch('navidrome', {'search': True, 'query': 'Blue'})
+            self.assertEqual(result['tracks'][0]['title'], 'Blue')
+            self.assertNotIn(token, json.dumps(result))
+            self.assertEqual(post.call_args.args[0], navidrome.ACCOUNT_API + 'search3')
+            self.assertEqual(post.call_args.kwargs['headers']['Authorization'], 'Bearer ' + token)
+            self.assertFalse(post.call_args.kwargs['allow_redirects'])
+            self.assertNotIn(token, str(post.call_args.kwargs['data']))
+            navidrome.configure(dict(self.config, connect=True))
+            self.assertEqual(navidrome.settings(), self.config)
+            self.assertNotIn(token, str(post.call_args))
+            self.assertNotIn(token, (self.root.parent / 'navidrome.json').read_text())
+            navidrome.configure({'disconnect': True})
+            self.assertIs(navidrome.settings(), account)
+            response.iter_content.return_value = [b'fLaC' + bytes(64)]
+            navidrome.audio(account, 'xyz')
+            self.assertEqual(post.call_args.args[0], navidrome.ACCOUNT_API + 'stream')
+            navidrome.audio(account, 'xyz', save=True)
+            self.assertEqual(post.call_args.args[0], navidrome.ACCOUNT_API + 'download')
+            navidrome.set_account_session('')
+            self.assertIsNone(navidrome.settings())
+            with self.assertRaises(ValueError):
+                navidrome.post(account, 'ping')
+
     def test_matching(self):
         with patch('navidrome.songs', return_value=[self.track]):
             self.assertIs(navidrome.match(self.config, self.track), self.track)

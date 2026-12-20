@@ -1248,7 +1248,7 @@ async function addTrackToPlaylist(playlistId, trackId) {
 }
 
 function about() {
-  const version = updates?.version || "0.1.6 Beta";
+  const version = updates?.version || "0.1.6.1 Beta";
   openDialog(`${settingsHeader('about')}<div class="about-brand"><img data-app-icon src="${appIconPath()}" width="44" height="44" alt=""><h2>undertone.</h2></div><div class="about-list"><div><strong>${h(tr("Music, with less noise."))}</strong>${h(tr("No app account, ads, or subscription."))}</div><div><strong>${h(tr("Search Monochrome."))}</strong>${h(tr("Songs, artists, albums, and release tracks come from its public Tracks catalog."))}</div><div><strong>${h(tr("Artist mixes."))}</strong>${h(tr("Your listening and likes choose an artist, then mix more of their catalog. This source doesn’t currently provide similar-artist recommendations."))}</div><div><strong>${h(tr("Sound that follows your computer."))}</strong>${h(tr("Undertone has its own volume channel and uses your system’s default output."))}</div><div><strong>${h(tr("Listen offline."))}</strong>${h(tr("Download songs, albums, or playlists. Saved audio is used before an internet stream."))}</div><div><strong>${h(tr("Bring your Spotify library."))}</strong>${h(tr("Import playlists and Liked Songs from account-data JSON/ZIP files or playlist CSVs. Unmatched songs stay visible for review."))}</div><div><strong>${h(tr("Your collection stays yours."))}</strong>${h(tr("Imported files, downloads, and your library stay on this device. Connect your phone and PC to copy them over Wi-Fi."))}</div><div><strong>${h(tr("A few shortcuts."))}</strong>${h(tr("Space to play or pause. / to search. M to mute."))}</div></div><p class="about-version">Undertone ${h(version)} · ${platform === "ios" ? "iOS" : nativeAudio ? "Android" : platform === "windows" ? "Windows" : "Linux"}</p>`, 'settings-about');
 }
 
@@ -1524,6 +1524,23 @@ async function queueDownloads(list, force = false) {
 }
 
 let server = '';
+let manualServer = '';
+let accountServerAvailable = false;
+const serverOptOut = 'undertone.disableAccountNavidrome';
+
+function setAccountServer(token) {
+  accountServerAvailable = !!token;
+  const useAccount = !!token && !manualServer && localStorage.getItem(serverOptOut) !== 'true';
+  window.UndertoneDevice?.setAccountPlayback?.(useAccount ? token : '');
+  const next = manualServer || (useAccount ? 'account' : '');
+  server = next;
+  serverCoverId = serverArtwork = '';
+  catalogCache.clear();
+  if (!server && searchCategory === 'navidrome') searchCategory = 'all';
+  if (page === 'search' && !account.locked) loadCatalog();
+  if (dialog.open && dialog.dataset.kind === 'audio') showAudioOutput();
+}
+
 async function preferServer(track) {
   if (!server || track.source !== 'monochrome') return null;
   try { return await musicRequest('navidrome', { prefer: true, track }); }
@@ -1531,15 +1548,25 @@ async function preferServer(track) {
 }
 
 function navidromeSettings() {
+  const automatic = accountServerAvailable && !manualServer;
   openDialog(`${dialogTop('Navidrome')}
-    <p class="dialog-description">${tr('Use a key from Navidrome → Players & API keys. Saved on this device only. Downloads play first, then matching server tracks, then Monochrome.')}</p>
+    ${automatic ? `<label class="glass-row">${h(tr('Connect through my account'))}
+      <input id="account-navidrome" class="switch" type="checkbox" ${server ? 'checked' : ''}></label>
+      <p class="dialog-description">${h(tr('Keep your PC awake and signed in. Turn this off to use a different server.'))}</p>` : ''}
+    ${automatic && server ? '' : `<p class="dialog-description">${tr('Use a key from Navidrome → Players & API keys. Saved on this device only. Downloads play first, then matching server tracks, then Monochrome.')}</p>
     <form id="navidrome-config">
-      <label class="dialog-field">${tr('Server URL')}<input class="dialog-input" type="url" name="server" maxlength="500" value="${h(server)}" placeholder="https://music.example.com" required></label>
-      <label class="dialog-field">${tr('Navidrome API key')}<input class="dialog-input" type="password" name="key" autocomplete="off" placeholder="${server ? tr('Saved') : 'nds_…'}" required></label>
+      <label class="dialog-field">${tr('Server URL')}<input class="dialog-input" type="url" name="server" maxlength="500" value="${h(manualServer)}" placeholder="https://music.example.com" required></label>
+      <label class="dialog-field">${tr('Navidrome API key')}<input class="dialog-input" type="password" name="key" autocomplete="off" placeholder="${manualServer ? tr('Saved') : 'nds_…'}" required></label>
       <p class="dialog-description" role="status"></p>
-      <div class="dialog-buttons">${server ? `<button class="secondary-btn" formnovalidate value="disconnect">${tr('Disconnect')}</button>` : ''}
+      <div class="dialog-buttons">${manualServer ? `<button class="secondary-btn" formnovalidate value="disconnect">${tr('Disconnect')}</button>` : ''}
       <button class="primary-btn" value="connect">${tr('Connect')}</button></div>
-    </form>`, 'providers');
+    </form>`}`, 'providers');
+  if (automatic) $('#account-navidrome').onchange = event => {
+    localStorage.setItem(serverOptOut, String(!event.target.checked));
+    account.refreshPlayback();
+    navidromeSettings();
+  };
+  if (automatic && server) return;
   const form = $('#navidrome-config');
   form.onsubmit = async event => {
     event.preventDefault();
@@ -1551,11 +1578,9 @@ function navidromeSettings() {
       const result = await musicRequest('navidrome', disconnect ? { disconnect } : {
         connect: true, server: form.elements.server.value.trim(), key: form.elements.key.value.trim()
       });
-      server = result.server;
-      serverCoverId = serverArtwork = '';
-      catalogCache.clear();
-      if (searchCategory === 'navidrome') searchCategory = 'all';
-      if (page === 'search') loadCatalog();
+      manualServer = result.server;
+      if (platform === 'android') account.refreshPlayback();
+      else setAccountServer('');
       if (form.isConnected) showAudioOutput();
       toast(tr(server ? 'Connected to Navidrome.' : 'Disconnected from Navidrome.'));
     } catch (error) {
@@ -1604,7 +1629,7 @@ async function lyricsSettings(returnToSong) {
 
 function showAudioOutput() {
   const autoplaySetting = `<button class="autoplay-switch" data-action="autoplay" aria-pressed="${autoplay}"><span>${h(tr("Autoplay artist mix"))}</span><span>${h(tr(autoplay ? "On" : "Off"))}</span></button>`;
-  const header = `${settingsHeader('playback')}<div id="eq"></div>${autoplaySetting}<button class="menu-item" data-action="navidrome-config">${icon('music')}Navidrome${server ? ' · ' + tr('Connected') : ''}${icon('arrow')}</button><button class="menu-item" data-action="lyrics-config">${icon('lyrics')}${tr('Lyrics settings')}${icon('arrow')}</button><h3 class="appearance-heading">${h(tr("Sound output"))}</h3>`;
+  const header = `${settingsHeader('playback')}<div id="eq"></div>${autoplaySetting}<button class="menu-item" data-action="navidrome-config">${icon('music')}Navidrome${server ? ' · ' + tr(manualServer ? 'Connected' : 'Via account') : ''}${icon('arrow')}</button><button class="menu-item" data-action="lyrics-config">${icon('lyrics')}${tr('Lyrics settings')}${icon('arrow')}</button><h3 class="appearance-heading">${h(tr("Sound output"))}</h3>`;
   if (!linuxPlayback) { openDialog(`${header}<p class="dialog-description">${h(tr("Undertone uses the sound output selected on this device."))}</p>`, 'audio'); return; }
   const output = audio.outputVolume == null ? tr("Play a song to check the output.") : audio.outputMuted || audio.outputVolume === 0 ? tr("Undertone is muted in the system mixer.") : tr('System mixer: {volume}% · Not muted', { volume: Math.round(audio.outputVolume) });
   openDialog(`${header}<div class="sound-summary"><p><strong>${h(tr("System default output"))}</strong><br>${h(tr("Undertone follows your computer’s selected output."))}</p><p>${h(output)}</p><p>${h(tr("Player volume:"))} ${Math.round(audio.volume * 100)}%</p></div><button class="primary-btn" data-action="restore-output" ${!current ? 'disabled' : ''}>${h(tr("Restore Undertone sound"))}</button><p class="dialog-description">${h(tr("This restores this app’s sound without changing the system’s master volume or other apps."))}</p>`, 'audio');
@@ -2043,6 +2068,7 @@ function refreshPreferences() {
 const account = accountSettings({
   dialog, dialogTop: () => settingsHeader('account'), openDialog, native, platform, toast,
   readLibrary: () => library, persist: () => saveLibrary({ cloud: false }),
+  onAccountPlayback: setAccountServer,
   onLock: () => {
     ++playTicket;
     clearPreload();
@@ -2545,7 +2571,7 @@ if (nativeAudio) {
 }
 
 if (deviceStorage) {
-  try { server = (await musicRequest('navidrome', {}))?.server || ''; } catch { /* Optional server. */ }
+  try { server = manualServer = (await musicRequest('navidrome', {}))?.server || ''; } catch { /* Optional server. */ }
 }
 try { await loadLibrary(); }
 catch (error) { console.error(error); toast(tr("Your saved library could not be opened. It has been left untouched. Restart the app before saving changes."), 10000); }

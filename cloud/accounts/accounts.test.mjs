@@ -65,7 +65,14 @@ test('Cloudflare accounts accept free and GitHub sign-ins and protect concurrent
   let identity = 11;
   const miniflare = new Miniflare(convertV4MiniflareOptions({
     modules: true, scriptPath: path('./worker.js'), compatibilityDate: '2026-11-23',
-    d1Databases: { DB: 'test-accounts' }, bindings: { GENIUS_ACCESS_TOKEN: 'test-secret', GITHUB_CLIENT_ID: 'test-client', OWNER_GITHUB_ID: '11' },
+    serviceBindings: { NAVIDROME: async request => {
+      const form = new URLSearchParams(await request.text());
+      assert.equal(request.headers.has('Authorization'), false);
+      assert.equal(form.get('apiKey'), 'gateway-test');
+      assert.equal(form.has('url'), false);
+      return Response.json({ path: new URL(request.url).pathname, id: form.get('id') });
+    } },
+    d1Databases: { DB: 'test-accounts' }, bindings: { NAVIDROME_GATEWAY_KEY: 'gateway-test', GENIUS_ACCESS_TOKEN: 'test-secret', GITHUB_CLIENT_ID: 'test-client', OWNER_GITHUB_ID: '11' },
     cf: false,
     outboundService: async request => {
       const url = new URL(request.url);
@@ -112,7 +119,23 @@ test('Cloudflare accounts accept free and GitHub sign-ins and protect concurrent
 
   const owner = await start(11);
   const a = await start(11);
-  assert.equal((await poll(owner)).status, 200);
+  const profile = await (await poll(owner)).json();
+  assert.equal(profile.navidrome, true);
+  assert.equal(JSON.stringify(profile).includes('gateway-test'), false);
+  assert.equal((await (await api('/v1/session', {}, owner)).json()).navidrome, true);
+  const music = (token, method, body = 'id=demo&apiKey=override&url=bad') =>
+    api('/v1/navidrome/' + method, { method: 'POST', body }, token);
+  assert.equal((await music('', 'ping')).status, 401);
+  assert.equal((await music(owner, 'deleteUser')).status, 404);
+  assert.equal((await music(owner, 'stream', 'id=../bad')).status, 400);
+  for (const method of ['ping', 'stream', 'download', 'search3', 'getCoverArt']) {
+    const response = await music(owner, method);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).path, '/rest/' + method + '.view');
+  }
+  const other = await start(22);
+  assert.equal((await (await poll(other)).json()).navidrome, undefined);
+  assert.equal((await music(other, 'stream')).status, 404);
   assert.equal((await poll(a)).status, 200);
   assert.equal((await api('/v1/invites', { method: 'POST' }, owner)).status, 404);
   const password = (route, proof = hash('test')) => api('/v1/' + route, {
@@ -122,6 +145,8 @@ test('Cloudflare accounts accept free and GitHub sign-ins and protect concurrent
   assert.equal(result1.status, 201);
   const { token: member, user } = await result1.json();
   assert.match(user.id, /^local:/);
+  assert.equal(user.navidrome, undefined);
+  assert.equal((await music(member, 'search3')).status, 404);
   assert.equal((await password('register')).status, 409);
   assert.equal((await password('login', hash('wrong'))).status, 401);
   assert.deepEqual((await (await password('login')).json()).user, user);
@@ -156,6 +181,7 @@ test('Cloudflare accounts accept free and GitHub sign-ins and protect concurrent
   assert.equal((await compressed(gzipSync(small))).status, 412);
   assert.equal((await api('/v1/session', { method: 'DELETE' }, a)).status, 204);
   assert.equal((await get(a)).status, 401);
+  assert.equal((await music(a, 'download')).status, 401);
   assert.equal((await get(owner)).status, 200);
 });
 

@@ -8,7 +8,8 @@ const checkInterval = 4 * 60 * 60 * 1000;
 export function appUpdates({ platform, native, dialog, openDialog, closeDialog, dialogTop, settingsHeader, toast, flush }) {
   const badge = document.querySelector('#update-available');
   const invoke = (operation, value) => native.invoke('app_update', { operation, value });
-  const displayVersion = value => value === '0.1.6-beta' ? '0.1.6 Beta' : value === '0.1.4-beta.1' ? '0.1.4.1 Beta' : value;
+  const displayVersion = value => value?.replace(/^(\d+\.\d+\.\d+)-beta(?:\.(\d+))?$/, (_, version, patch) =>
+    version + (patch ? '.' + patch : '') + ' Beta');
   const label = (text, vars) => h(tr(text, vars));
   const errorMessage = error => tr(String(error?.message || error));
   const skipPrompt = () => localStorage.getItem(skipPromptKey) === 'true';

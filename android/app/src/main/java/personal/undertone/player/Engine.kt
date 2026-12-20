@@ -15,6 +15,15 @@ object Engine {
         configured = true
     }
 
+    @Volatile var accountPlayback = false
+        private set
+
+    @Synchronized fun setAccountPlayback(context: Context, token: String) {
+        initialize(context)
+        accountPlayback = Python.getInstance().getModule("navidrome")
+            .callAttr("set_account_session", token).toBoolean()
+    }
+
     fun reply(context: Context, operation: String, args: String): String {
         initialize(context)
         return Python.getInstance().getModule("android_bridge").callAttr("handle", operation, args).toString()

@@ -72,7 +72,7 @@ function readAccountReply(reply) {
   return data;
 }
 
-export function accountSettings({ dialog, dialogTop, openDialog, readLibrary, persist, onLibraryChange, onLock, native, platform, toast }) {
+export function accountSettings({ dialog, dialogTop, openDialog, readLibrary, persist, onLibraryChange, onLock, onAccountPlayback, native, platform, toast }) {
   let session = null;
   let flow = null;
   let busy = false;
@@ -91,7 +91,13 @@ export function accountSettings({ dialog, dialogTop, openDialog, readLibrary, pe
   let dirty = true;
   let retries = 0;
 
+  function refreshPlayback() {
+    if (platform !== 'android') return;
+    onAccountPlayback?.(session?.user.navidrome === true ? session.token : '');
+  }
+
   function gate() {
+    refreshPlayback();
     document.documentElement.classList.toggle('auth-required', !session);
     if (!session) {
       onLock();
@@ -315,10 +321,11 @@ spellcheck="false" autocomplete="off" data-account-code>`;
         const identity = readAccountReply(await request('session', { token: current.token }));
         if (current !== session) return;
         if (identity.id !== id) throw new Error('signed_out');
-        const ownerChanged = current.user.owner !== identity.owner;
+        const profileChanged = current.user.owner !== identity.owner || current.user.navidrome !== identity.navidrome;
         current.user = identity;
         signedInOnLoad = false;
-        if (ownerChanged) {
+        if (profileChanged) {
+          refreshPlayback();
           await store(current);
           if (current !== session) return;
           redisplay();
@@ -435,7 +442,7 @@ spellcheck="false" autocomplete="off" data-account-code>`;
   }
 
   return {
-    open, start, submit: beginSignIn,
+    open, start, refreshPlayback, submit: beginSignIn,
     get locked() { return !session; },
     async geniusHits({ artist, title }) {
       if (!session) return [];

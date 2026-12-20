@@ -43,6 +43,12 @@ devices as metadata. Downloaded or imported audio files, local paths, credential
 
 The client saves incoming revisions before uploading local changes. Large uploads use gzip on compatible devices. The Worker limits the decompressed data to 24 MiB. Older clients can still send plain snapshots.
 
+## Optional Android home server
+
+To enable the private server for the configured GitHub owner, set `UNDERTONE_NAVIDROME_SERVICE_ID` to a Workers VPC HTTP service for the restricted music gateway and supply `NAVIDROME_GATEWAY_KEY` as a Worker secret. Keep both out of the web bundle. The gateway must accept Subsonic form POSTs with its own API key. The Android engine's `ACCOUNT_API` must point to the deployed account origin followed by `/v1/navidrome/`.
+
+Each request requires a live Undertone session for `OWNER_GITHUB_ID`. Other accounts cannot discover or access the server. The Worker forwards only search, playback, download, artwork and ping requests. The gateway receives no Undertone session token.
+
 ## Genius matching
 
 Store `GENIUS_ACCESS_TOKEN` as a Worker secret when deploying. Authenticated requests to `POST /v1/genius` send only the artist and song title in the body. The endpoint returns song metadata and rate-limits searches by account. Keep the token out of app packages and source control.
