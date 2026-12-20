@@ -8,6 +8,7 @@ import { mergePCLibrary } from '../web/library.js';
 test('lyrics can cross a line between samples and stop on pause or stall', () => {
   const lines = [{time: 3, text:'one'}, {time: 4, text:'two'}];
   assert.equal(lyricLead(), 1);
+  assert.equal(lyricLead('Better Lyrics'), 0);
   assert.equal(activeLyricIndex(lines, lyricPosition(2.8, 201, true, 1)), 1);
   assert.equal(activeLyricIndex(lines, lyricPosition(2.8, 201, false, 1)), 0);
   assert.equal(lyricPosition(0, 1000, true, 0), .55);
@@ -16,7 +17,7 @@ test('lyrics can cross a line between samples and stop on pause or stall', () =>
   assert.equal(new Set(frames).size, 120);
 });
 
-test('results arrive before a slow private server or fallback and merge in source order', async () => {
+test('results arrive before a slow private server and merge in source order', async () => {
   const pending = {}, shown = [];
   const request = op => new Promise(resolve => { pending[op] = resolve; });
   const result = searchSources(request, 'song', false, true, () => true, r => shown.push(r.tracks));
@@ -26,8 +27,8 @@ test('results arrive before a slow private server or fallback and merge in sourc
   pending.navidrome({tracks:['private']});
   await Promise.resolve();
   assert.deepEqual(shown[1], ['private','catalog']);
-  pending.fallback({tracks:['extra']});
-  assert.deepEqual((await result).tracks, ['private','extra','catalog']);
+  assert.equal(pending.fallback, undefined);
+  assert.deepEqual((await result).tracks, ['private','catalog']);
 });
 
 test('stale searches skip both previews and further lookups', async () => {

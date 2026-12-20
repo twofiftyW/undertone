@@ -166,7 +166,7 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     cancelAnimationFrame(frame);
     frame = 0;
     lines = timeline || [];
-    lead = lyricLead();
+    lead = lyricLead(provider);
     segments = [];
     rows = [];
     active = -1;

@@ -20,7 +20,7 @@ class LauncherActivity : Activity() {
 /** PackageManager persists the selection across process restarts and in-place updates. */
 class LauncherIcons(context: Context) {
     private val manager = context.packageManager
-    private val aliases = listOf("green", "blue", "amoled", "gray").associateWith {
+    private val aliases = listOf("green", "blue", "amoled", "gray", "violet", "coral", "amber", "rose", "aurora", "sunset", "ice", "lime").associateWith {
         ComponentName(context, "${context.packageName}.launcher.$it")
     }
 

@@ -6,7 +6,7 @@ import re
 
 ROOT = None
 IMPORTS = None
-OPERATIONS = {'search', 'fallback', 'videos', 'artist', 'discography', 'album', 'recommendations', 'resolve', 'home', 'match', 'spotify_url', 'lyrics', 'navidrome', 'playback_session'}
+OPERATIONS = {'search', 'yandex_url', 'artist', 'discography', 'album', 'recommendations', 'resolve', 'home', 'match', 'spotify_url', 'lyrics', 'navidrome', 'playback_session'}
 
 
 def configure(files, cache):

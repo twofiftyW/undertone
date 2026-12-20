@@ -1,10 +1,11 @@
+import { cleanPreferences } from './preferences.js';
 import { supportedRecording } from './library.js';
 
 const ID = /^[a-z0-9][a-z0-9:_.-]{0,199}$/i;
 const LIBRARY_FIELDS = ['liked', 'imports', 'playlists', 'followedArtists'];
 const TRACK_FIELDS = ['id', 'remoteId', 'source', 'kind', 'title', 'artist', 'genre', 'duration',
   'explicit', 'isrc', 'year', 'views', 'addedAt'];
-const PLAYLIST_FIELDS = ['id', 'name', 'pinnedAt', 'importedFrom', 'importedAt', 'spotifyImportKey', 'syncDevice', 'syncId'];
+const PLAYLIST_FIELDS = ['id', 'name', 'pinnedAt', 'lastPlayedAt', 'importedFrom', 'importedAt', 'spotifyImportKey', 'syncDevice', 'syncId'];
 const RECORD_FIELDS = ['title', 'artist', 'album', 'uri', 'duration', 'isrc'];
 const validId = value => typeof value === 'string' && ID.test(value) && !(value in Object.prototype);
 const ids = values => Array.isArray(values) ? values.filter(validId) : [];
@@ -18,7 +19,7 @@ const fields = (record, keys) => Object.fromEntries(keys
 function trackMetadata(track) {
   if (!validId(track?.id) || typeof track.title !== 'string' || typeof track.artist !== 'string') return null;
   if (typeof track.source !== 'string' || !track.source) return null;
-  track = supportedRecording(track);
+  track = supportedRecording(track.source === 'youtube' ? { ...track, source: 'retired' } : track);
   return {
     ...fields(track, TRACK_FIELDS),
     ...(track.source === 'monochrome' && typeof track.recordingId === 'string' && /^[0-9]{17,20}$/.test(track.recordingId)
@@ -43,12 +44,14 @@ export function accountSnapshot(library = {}) {
   }));
   const followedArtists = (library.followedArtists || []).filter(a => validId(a?.id) && typeof a.name === 'string')
     .map(a => ({ id: a.id, name: a.name, artwork: httpsImage(a.artwork), seedTrack: trackMetadata(a.seedTrack) }));
-  const referenced = new Set([...liked, ...imports, ...playlists.flatMap(p => p.trackIds)]);
+  const recent = [...new Set(ids(library.recent))].slice(0, 20);
+  const preferences = cleanPreferences(library.preferences);
+  const referenced = new Set([...recent, ...liked, ...imports, ...playlists.flatMap(p => p.trackIds)]);
   const tracks = Object.fromEntries([...referenced].sort().flatMap(id => {
     const track = trackMetadata(library.tracks?.[id]);
     return track?.id === id ? [[id, track]] : [];
   }));
-  return { version: 1, liked, imports, playlists, followedArtists, tracks };
+  return { version: 1, recent, preferences, liked, imports, playlists, followedArtists, tracks };
 }
 
 export function decodeSnapshot(text) {
@@ -134,9 +137,16 @@ function mergePlaylist(base = {}, local, remote) {
 }
 
 export function mergeAccountSnapshots(base, local, remote) {
-  if (same(base, local)) return remote;
-  if (same(base, remote) || same(local, remote)) return local;
+  const preferences = {};
+  for (const key of new Set([...Object.keys(local.preferences), ...Object.keys(remote.preferences)])) {
+    // Older clients omit preferences. On first sync prefer an existing cloud value.
+    preferences[key] = remote.preferences[key] ?? local.preferences[key];
+    if (base.preferences[key] !== undefined && !same(base.preferences[key], local.preferences[key])) {
+      preferences[key] = local.preferences[key];
+    }
+  }
   const id = value => value;
+  const recent = mergeCollection(base.recent, local.recent, remote.recent, id).slice(0, 20);
   const itemId = item => item.id;
   const liked = mergeCollection(base.liked, local.liked, remote.liked, id);
   const imports = mergeCollection(base.imports, local.imports, remote.imports, id);
@@ -146,21 +156,24 @@ export function mergeAccountSnapshots(base, local, remote) {
   for (const [id, track] of Object.entries(local.tracks)) {
     if (!tracks[id] || !same(base.tracks[id], track)) tracks[id] = track;
   }
-  return accountSnapshot({ liked, imports, playlists, followedArtists, tracks });
+  return accountSnapshot({ recent, preferences, liked, imports, playlists, followedArtists, tracks });
 }
 
 export function applyAccountSnapshot(library, snapshot) {
   const played = new Map(library.playlists.map(p => [p.id, p.lastPlayedAt]));
   for (const [id, track] of Object.entries(snapshot.tracks)) {
     const local = library.tracks[id];
+    if (local?.source === 'youtube' && library.downloads?.[id]?.nativePath && track.source === 'unmatched') continue;
     library.tracks[id] = { ...supportedRecording(track),
       ...(local?.nativePath ? { nativePath: local.nativePath } : {}),
       ...(local?.fileId ? { fileId: local.fileId } : {}) };
   }
+  library.preferences = { ...snapshot.preferences };
+  library.recent = [...(snapshot.recent || [])];
   library.liked = [...snapshot.liked];
   library.imports = [...snapshot.imports];
   library.playlists = snapshot.playlists.map(p => ({ ...p, trackIds: [...p.trackIds],
-    ...(played.has(p.id) ? { lastPlayedAt: played.get(p.id) } : {}) }));
+    ...(played.has(p.id) && played.get(p.id) > (p.lastPlayedAt || 0) ? { lastPlayedAt: played.get(p.id) } : {}) }));
   library.followedArtists = structuredClone(snapshot.followedArtists);
 }
 
@@ -179,7 +192,10 @@ export function activateAccountLibrary(library, accountId) {
   const firstAccount = !Object.keys(cloud.accounts).length;
   const account = accountId ? (cloud.accounts[accountId] ||= {}) : null;
   applyAccountSnapshot(library, account ? account.local || (firstAccount ? current : accountSnapshot()) : cloud.guest);
-  if (account) delete account.local;
+  if (account) {
+    delete account.local;
+    if (account.base) account.base = accountSnapshot(account.base);
+  }
   cloud.active = accountId;
   return true;
 }

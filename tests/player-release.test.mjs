@@ -28,6 +28,7 @@ test('two devices sync on launch, edits and resume with edge-compressed ETags', 
   globalThis.setInterval = () => {};
   globalThis.window = new EventTarget();
   globalThis.document = new EventTarget();
+  document.documentElement = { classList: { toggle() {} } };
   globalThis.localStorage = { getItem: () => JSON.stringify({
     origin: 'https://undertone-accounts.skyblock-native-250w.workers.dev', token: 'a'.repeat(64), user
   }) };
@@ -48,7 +49,7 @@ test('two devices sync on launch, edits and resume with edge-compressed ETags', 
     assert.ok(fn());
   }
   async function device(library, platform) {
-    const client = accountSettings({ dialog:{open:false}, readLibrary:()=>library, platform,
+    const client = accountSettings({ dialog:Object.assign(new EventTarget(),{open:false, dataset:{}}), readLibrary:()=>library, platform,
       onLibraryChange(){}, persist:async()=>{} });
     await client.start();
     return client;
@@ -63,10 +64,12 @@ test('two devices sync on launch, edits and resume with edge-compressed ETags', 
   await waitFor(()=>phone.liked.includes('x'));
   assert.deepEqual(phone.downloads,{});
   phone.playlists.push({ id:'mix',name:'Morning',trackIds:['x'] });
+  phone.preferences = { icon:'ice', scale:120, primary:'#123abc', secondary:'#342112', glass:true, eq:{enabled:true, name:'Rock', custom:[0,0,0,0,0]} };
   mobile.changed();
   await waitFor(()=>writes === 2);
   window.dispatchEvent(new Event('focus'));
   await waitFor(()=>pc.playlists.length === 1);
+  assert.deepEqual(pc.preferences, phone.preferences);
   pc.liked = [];
   desktop.changed();
   await waitFor(()=>writes === 3);

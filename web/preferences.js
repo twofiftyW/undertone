@@ -1,0 +1,69 @@
+import { presets } from './equalizer.js';
+export const iconNames = { green: 'Green', blue: 'Blue', amoled: 'Black', gray: 'Gray', violet: 'Violet', coral: 'Coral', amber: 'Amber', rose: 'Rose', aurora: 'Aurora', sunset: 'Sunset', ice: 'Ice', lime: 'Lime' };
+
+const color = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+const within = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
+
+// Only portable, explicitly validated fields belong in account data.
+export function cleanPreferences(input = {}) {
+  const result = {};
+  if (!input) return result;
+  if (color(input.primary)) result.primary = input.primary;
+  if (color(input.secondary)) result.secondary = input.secondary;
+  if (typeof input.glass === 'boolean') result.glass = input.glass;
+  if (Array.isArray(input.saved)) result.saved = input.saved.filter(color).slice(0, 10);
+  const eq = input.eq;
+  if (typeof eq?.name === 'string' && (Object.hasOwn(presets, eq.name) || eq.name === 'Custom') &&
+      Array.isArray(eq.custom) && eq.custom.length === 5 && eq.custom.every(v => within(v, -12, 12))) {
+    result.eq = { enabled: eq.enabled === true, name: eq.name, custom: eq.custom };
+  }
+  if (typeof input.icon === 'string' && Object.hasOwn(iconNames, input.icon)) result.icon = input.icon;
+  if (['en', 'ru'].includes(input.language)) result.language = input.language;
+  if (typeof input.shuffle === 'boolean') result.shuffle = input.shuffle;
+  if (['off', 'one', 'all'].includes(input.repeat)) result.repeat = input.repeat;
+  if (typeof input.autoplay === 'boolean') result.autoplay = input.autoplay;
+  if (within(input.scale, 80, 140)) result.scale = input.scale;
+  if (within(input.lead, -2, 2)) result.lead = input.lead;
+  return result;
+}
+
+function read(key) {
+  try { return JSON.parse(localStorage.getItem('undertone.' + key)); } catch { return null; }
+}
+
+export function preferences() {
+  const palette = read('colors');
+  return cleanPreferences({
+    primary: palette?.colors?.[0], secondary: palette?.colors?.[1], glass: palette?.glass,
+    saved: palette?.saved, eq: read('eq'), scale: read('scale'), autoplay: read('autoplay'),
+    shuffle: read('shuffle'), repeat: localStorage.getItem('undertone.repeat'),
+    lead: read('lyricsLead'), icon: localStorage.getItem('undertone-app-icon'),
+    language: localStorage.getItem('undertone-language')
+  });
+}
+
+export function storePreferences(value) {
+  const p = cleanPreferences(value);
+  function put(key, value) {
+    if (value == null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  }
+  put('undertone.colors', p.primary && p.secondary ? JSON.stringify({
+    colors: [p.primary, p.secondary], saved: p.saved, glass: p.glass
+  }) : null);
+  put('undertone.eq', JSON.stringify(p.eq));
+  put('undertone-language', p.language);
+  put('undertone.autoplay', p.autoplay);
+  put('undertone.shuffle', p.shuffle);
+  put('undertone.repeat', p.repeat);
+  put('undertone.scale', p.scale);
+  put('undertone.lyricsLead', p.lead);
+  setScale(p.scale);
+}
+
+export function setScale(value = read('scale')) {
+  const scale = within(value, 80, 140) ? value : 100;
+  document.documentElement.style.setProperty('--ui-scale', scale / 100);
+  document.documentElement.classList.toggle('large-text', scale > 110);
+  return scale;
+}

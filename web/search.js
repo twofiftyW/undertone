@@ -1,12 +1,12 @@
 // Publish the first useful source as soon as it arrives. Keep the final order
 // independent of network timing, with private recordings first.
 export async function searchSources(request, query, force, connected, valid, preview) {
-  let catalog = { tracks: [], albums: [], artists: [] }, privateTracks = [], extra = [];
+  let catalog = { tracks: [], albums: [], artists: [] }, privateTracks = [];
   let serverFailed = false;
   function combined() {
-    const tracks = [...privateTracks, ...extra, ...catalog.tracks];
+    const tracks = [...privateTracks, ...catalog.tracks];
     const notice = serverFailed ? 'Navidrome unavailable. Showing catalog results.' :
-      extra.length ? 'No clear Monochrome song match. YouTube recordings added.' : catalog.notice;
+      catalog.notice;
     return { ...catalog, tracks, notice, transient: serverFailed || !!catalog.notice };
   }
   function show() {
@@ -22,12 +22,8 @@ export async function searchSources(request, query, force, connected, valid, pre
   }
   async function publicCatalog() {
     try { catalog = await request('search', { query, force, catalogOnly: true }); }
-    catch (error) { catalog = { ...catalog, notice: String(error.message || error), needsFallback: true }; }
-    if (!valid()) return;
-    if (connected || catalog.needsFallback) show();
-    if (!catalog.needsFallback) return;
-    try { extra = (await request('fallback', { query, force, artists: catalog.artists })).tracks; }
-    catch { /* Keep the catalog and any local server results. */ }
+    catch (error) { catalog = { ...catalog, notice: String(error.message || error) }; }
+    if (connected) show();
   }
   await Promise.all([personal(), publicCatalog()]);
   return combined();

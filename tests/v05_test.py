@@ -16,21 +16,20 @@ seed = {'artist': 'DVRST', 'title': 'Close Eyes', 'duration': 132}
 youtube = {'id': 'youtube:ao4RCon11eY', 'remoteId': 'ao4RCon11eY', 'source': 'youtube', 'kind': 'song', 'title': 'Close Eyes', 'artist': 'DVRST', 'artists': [{'name': 'DVRST', 'id': ''}], 'duration': 132, 'album': {'title': ''}}
 mono = {**youtube, 'id': 'monochrome:159277913216937984', 'remoteId': '159277913216937984', 'source': 'monochrome'}
 with tempfile.TemporaryDirectory() as folder, patch.object(backend, 'CACHE', Path(folder)):
-    with patch.object(monochrome, 'match_recording', return_value={'track': mono, 'candidates': [mono]}), patch.object(backend, 'youtube_search', side_effect=AssertionError('A matched song searched YouTube')):
+    with patch.object(monochrome, 'match_recording', return_value={'track': mono, 'candidates': [mono]}):
         assert backend.match_recording(seed)['track'] == mono
-    with patch.object(monochrome, 'match_recording', return_value={'track': None, 'candidates': []}), patch.object(backend, 'youtube_search', return_value=[youtube]):
-        assert backend.match_recording(seed)['track'] == youtube
+    with patch.object(monochrome, 'match_recording', return_value={'track': None, 'candidates': []}):
+        assert backend.match_recording(seed)['track'] is None
     assert monochrome.choose_recording(seed, [{**youtube, 'title': 'Close Eyes (Slowed)'}])['track'] is None
     assert monochrome.choose_recording(seed, [{**youtube, 'artists': [{'name': 'Someone else'}], 'artist': 'Someone else'}])['track'] is None
-    with patch.object(monochrome, 'search', return_value={'tracks': [], 'artists': [], 'albums': []}), patch.object(backend, 'youtube_search', return_value=[youtube]):
-        assert backend.dispatch('search', {'query': 'DVRST Close Eyes', 'force': True})['tracks'] == [youtube]
-    with patch.object(monochrome, 'search', return_value={'tracks': [{**mono, 'title': 'Dream Space'}], 'artists': [], 'albums': []}), patch.object(backend, 'youtube_search', return_value=[youtube]):
-        assert backend.dispatch('search', {'query': 'DVRST Close Eyes', 'force': True})['tracks'][0] == youtube
-    with patch.object(monochrome, 'search', return_value={'tracks': [mono], 'artists': [], 'albums': []}), patch.object(backend, 'youtube_search', side_effect=AssertionError('A relevant Monochrome result searched YouTube')):
+    with patch.object(monochrome, 'search', return_value={'tracks': [], 'artists': [], 'albums': []}):
+        assert backend.dispatch('search', {'query': 'DVRST Close Eyes', 'force': True})['tracks'] == []
+    with patch.object(monochrome, 'search', return_value={'tracks': [{**mono, 'title': 'Dream Space'}], 'artists': [], 'albums': []}):
+        assert backend.dispatch('search', {'query': 'DVRST Close Eyes', 'force': True})['tracks'][0]['source'] == 'monochrome'
+    with patch.object(monochrome, 'search', return_value={'tracks': [mono], 'artists': [], 'albums': []}):
         assert backend.dispatch('search', {'query': 'DVRST Close Eyes', 'force': True})['tracks'] == [mono]
-    with patch.object(backend, 'resolve', return_value={'url': 'https://test.googlevideo.com/audio'}):
-        assert backend.dispatch('resolve', {'source': 'youtube', 'id': youtube['remoteId'], 'track': youtube, 'force': True})['url'].endswith('/audio')
-print('Monochrome stays first; missing songs search YouTube; wrong artists and versions are not auto-matched.')
+    assert not hasattr(backend, 'youtube_search')
+print('Monochrome search, unmatched tracks and recording versions passed.')
 
 with tempfile.TemporaryDirectory() as folder:
     pc = Path(folder) / 'pc'; phone = Path(folder) / 'phone'

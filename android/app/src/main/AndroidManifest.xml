@@ -28,6 +28,30 @@
         <activity-alias android:name="${applicationId}.launcher.gray" android:targetActivity=".LauncherActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/launcher_gray" android:roundIcon="@mipmap/launcher_gray">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity-alias>
+        <activity-alias android:name="${applicationId}.launcher.violet" android:targetActivity=".LauncherActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/launcher_violet" android:roundIcon="@mipmap/launcher_violet">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.launcher.coral" android:targetActivity=".LauncherActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/launcher_coral" android:roundIcon="@mipmap/launcher_coral">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.launcher.amber" android:targetActivity=".LauncherActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/launcher_amber" android:roundIcon="@mipmap/launcher_amber">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.launcher.rose" android:targetActivity=".LauncherActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/launcher_rose" android:roundIcon="@mipmap/launcher_rose">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.launcher.aurora" android:targetActivity=".LauncherActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/launcher_aurora" android:roundIcon="@mipmap/launcher_aurora">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.launcher.sunset" android:targetActivity=".LauncherActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/launcher_sunset" android:roundIcon="@mipmap/launcher_sunset">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.launcher.ice" android:targetActivity=".LauncherActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/launcher_ice" android:roundIcon="@mipmap/launcher_ice">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.launcher.lime" android:targetActivity=".LauncherActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/launcher_lime" android:roundIcon="@mipmap/launcher_lime">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity-alias>
         <receiver android:name=".UpdateInstallReceiver" android:exported="false"/>
         <service android:name=".PlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
         <service android:name=".DownloadService" android:exported="false" android:foregroundServiceType="dataSync" android:stopWithTask="false"/>

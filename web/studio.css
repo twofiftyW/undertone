@@ -16,13 +16,13 @@
   --vinyl-label:var(--primary);
   --radius:20px;
 }
-:root[data-theme=green] {
+:root {
   --bg:#0b1014; --sidebar:#0b1014; --panel:#151e22; --surface-raised:#192329;
   --surface-inset:#0c141a; --border:#36474c; --player-bg:#10191e; --mobile-player:#1a282d;
   --mobile-nav:#0b1014; --text:#f3f9f8; --secondary:#afc2c6; --muted:#9cabb6;
   --art-light:#34465e; --art-mid:#173538; --art-dark:#10151d;
 }
-:root:not([data-theme=amoled]) body {
+:root body {
   background:radial-gradient(ellipse 75% 420px at 28% -80px,var(--mist),transparent),
              radial-gradient(ellipse 52% 460px at 95% 0,var(--iris),transparent);
 }
@@ -57,7 +57,7 @@ dialog:not([data-kind=lyrics]) { border-radius:22px; border:1px solid #ffffff21;
 .android-app dialog[open] { animation-duration:.23s }
 .android-app .now-text #now-artist { color:var(--secondary); opacity:1 }
 @keyframes surface-in { from { opacity:0; transform:translate3d(0,16px,0) scale(.986) } }
-.android-app :is(.mobile-nav,.player,.topbar,dialog,.queue-panel) { backdrop-filter:none; -webkit-backdrop-filter:none }
+:root:not(.glass) .android-app :is(.mobile-nav,.player,.topbar,dialog,.queue-panel) { backdrop-filter:none; -webkit-backdrop-filter:none }
 .android-app .track-row:not(.swiping) { transform:none }
 .android-app .track-row { contain:layout style }
 .android-app .lyrics-backdrop img { display:none }
@@ -70,7 +70,7 @@ dialog.playback-check { width:356px; padding:20px }
 #palette { margin-bottom:18px }
 .color-pair,.hex-row,.glass-row,.eq-head { display:flex; align-items:center; gap:10px }
 .color-pair button,.hex-row label {
-  display:flex; align-items:center; gap:10px; padding:10px; flex:1; font-size:13px;
+  display:flex; align-items:center; gap:10px; padding:10px; flex:1; font-size:calc(13px * var(--ui-scale,1));
   background:var(--surface-inset); border:1px solid var(--line); border-radius:12px; font-weight:600;
 }
 .color-pair button[aria-expanded=true] { border-color:var(--accent) }
@@ -83,11 +83,11 @@ dialog.playback-check { width:356px; padding:20px }
 .sv i { position:absolute; border:2px solid white; box-shadow:0 0 0 1px #0005; width:15px; height:15px; border-radius:50%; transform:translate(-50%,-50%) }
 .picker input.hue { width:100%; margin:18px 0; height:10px; background:linear-gradient(90deg,red,yellow,lime,cyan,blue,magenta,red) }
 .picker input.hue::-webkit-slider-thumb { width:16px; height:16px; opacity:1; border:2px solid white; background:#0003; box-shadow:0 1px 5px #0008 }
-.hex-row label { font-size:11px; color:var(--secondary) }
+.hex-row label { font-size:calc(11px * var(--ui-scale,1)); color:var(--secondary) }
 .hex-row input { width:84px; background:transparent; color:var(--text); border:0; font:14px monospace }
-.save-color,.eq-reset { color:var(--accent); font-weight:600; font-size:13px }
+.save-color,.eq-reset { color:var(--accent); font-weight:600; font-size:calc(13px * var(--ui-scale,1)) }
 .swatches { display:grid; grid-template-columns:repeat(auto-fit,minmax(23px,1fr)); gap:6px; margin-top:12px }
-.glass-row { margin-top:14px; justify-content:space-between; font-size:14px; font-weight:600 }
+.glass-row { margin-top:14px; justify-content:space-between; font-size:calc(14px * var(--ui-scale,1)); font-weight:600 }
 input.switch { cursor:pointer; appearance:none; width:48px; height:27px; padding:3px; border-radius:40px; background:#ffffff31; margin:0 }
 .switch:checked { background:linear-gradient(110deg,var(--primary),var(--second)) }
 .switch::before { content:""; display:block; width:21px; height:21px; background:white; border-radius:50%; box-shadow:0 1px 4px #0004; transition:transform .18s }
@@ -97,7 +97,7 @@ input.switch { cursor:pointer; appearance:none; width:48px; height:27px; padding
 /* Equalizer */
 dialog[data-kind=audio] { width:min(540px,95vw) }
 #eq { margin-bottom:20px }
-.eq-head b { margin-right:auto; font-size:18px }
+.eq-head b { margin-right:auto; font-size:calc(18px * var(--ui-scale,1)) }
 .eq-graph {
   --lane:clamp(128px,25vh,234px);
   display:grid; grid-template-columns:repeat(5,1fr); position:relative; margin:18px 0 14px;
@@ -106,7 +106,7 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
 }
 .eq-graph.bypass { opacity:.65 }
 .eq-graph svg { position:absolute; left:0; top:40px; height:var(--lane); width:100%; pointer-events:none }
-.eq-band { position:relative; display:grid; justify-items:center; align-items:center; grid-template-rows:30px calc(var(--lane) + 20px) 30px; min-width:0; font-size:12px; font-variant-numeric:tabular-nums; color:#bec6d8 }
+.eq-band { position:relative; display:grid; justify-items:center; align-items:center; grid-template-rows:30px calc(var(--lane) + 20px) 30px; min-width:0; font-size:calc(12px * var(--ui-scale,1)); font-variant-numeric:tabular-nums; color:#bec6d8 }
 .eq-band output { margin-top:8px }
 .eq-band span { margin-bottom:8px }
 .eq-band input[type=range] {
@@ -116,12 +116,12 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
 }
 .eq-band input[type=range]::-webkit-slider-thumb { opacity:1; width:20px; height:20px; border:3px solid var(--ice); background:white; box-shadow:0 1px 8px #0009 }
 .eq-presets { display:flex; flex-wrap:wrap; gap:7px }
-.eq-presets button { padding:9px 13px; font-size:13px; font-weight:600; border-radius:12px; background:#ffffff10 }
+.eq-presets button { padding:9px 13px; font-size:calc(13px * var(--ui-scale,1)); font-weight:600; border-radius:12px; background:#ffffff10 }
 .eq-presets button[aria-pressed=true] { background:var(--iris); color:var(--ice); box-shadow:inset 0 0 0 1px var(--ice) }
 @media(max-width:480px) {
   dialog[data-kind=audio],dialog[data-kind=appearance] { padding:17px }
-  .eq-band { font-size:11px }
-  .eq-presets button { padding:10px; font-size:12px }
+  .eq-band { font-size:calc(11px * var(--ui-scale,1)) }
+  .eq-presets button { padding:10px; font-size:calc(12px * var(--ui-scale,1)) }
 }
 
 /* Now playing */
@@ -136,7 +136,7 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
   background:radial-gradient(ellipse at 30% 10%,#ffffff18,transparent 68%),var(--tint),#07152355;
   border-radius:inherit; border:1px solid #ffffff27;
 }
-.album-tag,.stage-cards > * > span,.reader-toggle { display:flex; gap:7px; align-items:center; font-weight:650; font-size:12px }
+.album-tag,.stage-cards > * > span,.reader-toggle { display:flex; gap:7px; align-items:center; font-weight:650; font-size:calc(12px * var(--ui-scale,1)) }
 .album-tag { position:absolute; left:14px; top:14px; z-index:2; color:#fff; background:#0a0a13b8; padding:7px 12px; border-radius:50px }
 .album-tag .icon,.stage-cards .icon,.reader-toggle .icon { width:16px; height:16px }
 .album-tag .icon { color:var(--accent) }
@@ -150,20 +150,20 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
 }
 .lyrics-metadata { position:relative; padding:17px 58px 8px 20px; margin:0; border-radius:18px 18px 0 0; border-bottom:0 }
 .lyrics-title { -webkit-line-clamp:1; font-size:clamp(21px,2.1vw,32px) }
-.lyrics-artist { font-size:15px }
+.lyrics-artist { font-size:calc(15px * var(--ui-scale,1)) }
 .stage-like { position:absolute; right:12px; top:50%; transform:translateY(-42%); color:#fff }
 .stage-like.liked .icon { fill:var(--ice); color:var(--ice) }
 .lyrics-player { width:100%; margin:0; padding:0 20px 14px; border-radius:0 0 18px 18px; border-top:0 }
 .lyrics-controls { justify-content:space-between; margin:0 auto; max-width:375px; gap:0 }
 .lyrics-controls button[aria-pressed] .icon { fill:none; width:19px; height:19px }
 .lyrics-controls button[aria-pressed=true] { color:var(--accent) }
-.lyrics-controls button.single::after { content:'1'; position:absolute; font-size:9px }
+.lyrics-controls button.single::after { content:'1'; position:absolute; font-size:calc(9px * var(--ui-scale,1)) }
 .lyrics-controls .lyrics-play { background:var(--shine); color:#091513; box-shadow:0 4px 20px var(--mist) }
 .lyrics-line { color:#ffffff69; font-weight:770; transition:transform .32s ease,color .25s ease; transform-origin:left center; padding-inline:1.6%; width:97% }
 .lyrics-line[aria-current] { transform:scale(1.035); text-shadow:0 0 30px #ffffff25 }
 .lyrics-feedback { pointer-events:auto }
 .lyrics-feedback .secondary-btn { margin:16px 6px 0 0; color:white; background:#ffffff18; border-color:#ffffff30 }
-.lyrics-heading { grid-area:reader; align-self:start; color:#ffffffbc; font-size:14px; padding-left:8px; height:44px }
+.lyrics-heading { grid-area:reader; align-self:start; color:#ffffffbc; font-size:calc(14px * var(--ui-scale,1)); padding-left:8px; height:44px }
 .lyrics-heading .icon { color:var(--ice) }
 .lyrics-close { grid-area:reader; align-self:start; z-index:2 }
 .lyrics-reader { margin-top:60px }
@@ -172,12 +172,12 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
 .stage-cards > * > span { margin-bottom:11px; color:var(--accent) }
 .stage-cards .visualizer > span { color:var(--ice) }
 .visualizer canvas { width:100%; display:block; height:40px }
-.visualizer button { position:absolute; inset:auto 8px 12px; color:var(--text); font-size:12px; height:38px; background:#14141e; border-radius:12px }
+.visualizer button { position:absolute; inset:auto 8px 12px; color:var(--text); font-size:calc(12px * var(--ui-scale,1)); height:38px; background:#14141e; border-radius:12px }
 .visualizer:has(button:not([hidden])) canvas { visibility:hidden }
 .stage-next div { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:2px 9px; min-height:40px }
 .stage-next .thumb { width:40px; height:40px; overflow:hidden; border-radius:7px; grid-row:1 / 3 }
-.stage-cards b,.stage-next small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; font-size:14px }
-.stage-next small { font-size:12px; color:#fff9 }
+.stage-cards b,.stage-next small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; font-size:calc(14px * var(--ui-scale,1)) }
+.stage-next small { font-size:calc(12px * var(--ui-scale,1)); color:#fff9 }
 .reader-toggle { display:none }
 @media (min-width:761px) and (min-height:511px) {
   .lyrics-stage { grid-template-columns:minmax(315px,.87fr) minmax(0,1.13fr); grid-template-areas:"recording reader" "player reader" "cards reader"; grid-template-rows:minmax(0,1fr) auto auto; max-height:990px }
@@ -214,7 +214,7 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
   .reading .lyrics-close { right:21px; top:19px }
   .reading .lyrics-recording { display:block }
   .reading .lyrics-metadata { padding:5px 52px 5px 6px; background:none; border:none; box-shadow:none }
-  .reading .lyrics-title { font-size:17px }
+  .reading .lyrics-title { font-size:calc(17px * var(--ui-scale,1)) }
   .reading :is(.album-stage,.stage-like,.stage-cards) { display:none }
   .reading .lyrics-player { border-radius:18px }
 }
@@ -223,7 +223,7 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
   .album-stage { width:100%; height:100%; aspect-ratio:auto }
   .lyrics-cover { position:absolute }
   .lyrics-metadata { padding-block:8px }
-  .lyrics-title { font-size:17px }
+  .lyrics-title { font-size:calc(17px * var(--ui-scale,1)) }
   .lyrics-player { padding-bottom:6px }
 }
 @media (max-height:510px) {
@@ -256,16 +256,40 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
   .lyrics-line { filter:none !important; transition:none; transform:none !important }
 }
 
-.lyric-timing { padding:15px; background:var(--surface-inset); border-radius:14px; margin:16px 0; font-size:13px }
+.lyric-timing { padding:15px; background:var(--surface-inset); border-radius:14px; margin:16px 0; font-size:calc(13px * var(--ui-scale,1)) }
 .lyric-timing label,.lyric-timing div { display:flex; align-items:center; justify-content:space-between }
 .lyric-timing output { color:var(--accent); font-variant-numeric:tabular-nums }
 .lyric-timing input[type=range] { width:100%; margin:16px 0 }
 .lyric-timing input[type=range]::-webkit-slider-thumb { width:16px; height:16px; opacity:1; border:2px solid var(--text); background:var(--primary); box-shadow:0 1px 5px #0006 }
-.lyric-timing div { font-size:12px; color:var(--secondary) }
+.lyric-timing div { font-size:calc(12px * var(--ui-scale,1)); color:var(--secondary) }
 .lyric-timing button { padding:6px; color:var(--ice) }
 @media (prefers-reduced-motion:no-preference) {
   .lyrics-line[aria-current] { transition-duration:.09s,.33s,.09s }
   .reading .lyrics-reader,.picker:not([hidden]),.queue-panel:not(.hidden) { animation:surface-in .3s cubic-bezier(.18,.8,.22,1) }
   .lyrics-controls button,.color-pair button,.chip,.play-button { transition:transform .28s cubic-bezier(.16,.8,.2,1),background-color .2s ease-out }
   .lyrics-controls button:active,.color-pair button:active,.chip:active,.play-button:active { transform:scale(.94); transition-duration:.08s }
+}
+
+:root { --ui-scale:1; --accent-tint:var(--mist); --mobile-player:color-mix(in srgb,var(--primary) 10%,#11141c); --mobile-nav:#0b0d12;
+  --text-soft:#e0e4eb; --dim:#939ba8; --range-track:color-mix(in srgb,var(--second) 20%,#2b3038);
+  --art-light:color-mix(in srgb,var(--second) 28%,#222735);
+  --art-mid:color-mix(in srgb,var(--primary) 16%,#151921);
+  --cover-start:color-mix(in srgb,var(--primary) 54%,#121621);
+  --cover-end:color-mix(in srgb,var(--second) 28%,#141727);
+  --artist-shade:#10121ae8; --artist-shade-mid:#10121a44; --backdrop-tint:#10121af5
+}
+:root .library-shortcuts button { background:var(--tint); border:1px solid var(--mist); min-width:0; height:auto; white-space:normal; overflow-wrap:anywhere }
+.library-shortcuts .icon { color:var(--accent); flex-shrink:0 }
+.library-shortcuts .muted { margin-left:auto; color:var(--ice) }
+@media(max-width:600px) {
+  :root .library-shortcuts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+  :root .library-shortcuts button { padding:14px 10px; gap:7px; text-align:left }
+  .large-text .library-shortcuts { grid-template-columns:1fr }
+  .section-heading:has([data-action=create-playlist]) { flex-wrap:wrap; gap:12px }
+  .section-heading [data-action=create-playlist] { white-space:normal; min-height:40px; height:auto }
+  :root.glass .android-app :is(.mobile-nav,.player,.topbar,dialog:not([data-kind=lyrics])) {
+    background:linear-gradient(120deg,var(--mist),var(--iris)),rgba(12,14,21,.76);
+    backdrop-filter:blur(14px) saturate(145%); -webkit-backdrop-filter:blur(14px) saturate(145%);
+    box-shadow:inset 0 1px 0 #ffffff28;
+  }
 }

@@ -1,37 +1,32 @@
 # Undertone
 
-A personal music player for Linux, Windows, and Android. **Undertone 0.1.4.1 Beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64.
+A personal music player for Linux, Windows, and Android. **Undertone 0.1.5 Beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64.
 
-Songs, artists, albums, and release tracks use Monochrome. When Monochrome has no song match, search and Spotify matching try YouTube. There is also a separate Music videos search and a “Search YouTube songs too” button. Linux playback uses mpv with its own **Undertone** mixer identity, so another mpv application’s saved mute/volume settings do not silence this app. The app follows your system’s default output. Only one Undertone instance runs in a desktop session.
+Songs, artists, albums, and release tracks use Monochrome. Linux playback uses mpv with its own **Undertone** mixer identity, so another mpv application’s saved mute/volume settings do not silence this app. The app follows your system’s default output. Only one Undertone instance runs in a desktop session.
 
 ## Open the app
 
 - **Linux:** Extract the `linux-x86_64.tar.gz` archive, then run `./install-linux.sh` from its `linux` folder. Open Undertone Beta from your app launcher. In a source checkout, `./run.sh` opens the packaged Linux build.
 - **Windows:** Extract the entire `windows-x64.zip` archive and run `Undertone.exe` inside the Undertone folder. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is required. Python and the music engine are included.
-- **Android:** Install Undertone 0.1.4.1 Beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
+- **Android:** Install Undertone 0.1.5 Beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
 
 Large collections keep their full scroll range on all three platforms. The app renders the visible tracks and nearby rows as you scroll.
 
 On Android, the system Back gesture or button closes the keyboard, dialog, queue, or expanded player first, then returns to the previous page or tab. On the home screen it keeps Undertone Beta open.
 
-Open **Settings → Language → Русский** to switch the interface. The setting is saved on each device.
+Open **Settings → Language → Русский** to switch the interface. Language follows your account.
 
-Open **Settings → Appearance** to change the primary and secondary colors. Existing background and color choices are preserved on upgrade. Windows and Linux also offer Liquid Glass. To choose a separate launcher icon, clear **Sync with theme** under **App icon**. Windows creates an Undertone Beta shortcut beside the executable.
+Open **Settings → Appearance** to change the two accent colors, set the text size from 80% to 140%, toggle Liquid Glass, or choose one of twelve launcher icons. Upgrading keeps custom colors and removes legacy background presets.
 
-This patch appears as **0.1.4.1 Beta**. The update feed and filenames use `0.1.4-beta.1` so clients running 0.1.4 Beta can discover it.
-
-Keep the entire `dist/linux/` directory together: the executable needs `music/`. System requirements are Python 3, mpv, yt-dlp, Deno, OpenSSL, iproute2, WebKitGTK 4.1, GTK 3, audio support, and the desktop’s session D-Bus. These are present on the development computer. Catalog Python dependencies are bundled.
+Keep the entire `dist/linux/` directory together: the executable needs `music/`. System requirements are Python 3, mpv, OpenSSL, iproute2, WebKitGTK 4.1, GTK 3, audio support, and the desktop’s session D-Bus. These are present on the development computer. Catalog Python dependencies are bundled.
 
 ## Settings
 
 Use the gear in the top bar. **Appearance**, **Language**, **Playback**, **Account**, **Devices**, **Updates**, and **About** each have their own section.
 
-In an accounts-enabled build, open **Settings → Account**. Use an invite code
-the first time you sign in with GitHub. The same account syncs playlists,
-liked songs, and library metadata across devices. Each device saves its own
-offline audio. The app checks for changes on launch, on resume, after edits and periodically while visible. The owner generates one-use codes from this screen. See the
-[account service setup](cloud/accounts/README.md) for deployment and the
-owner's first invite.
+On first launch, create a free username and password or sign in with GitHub. Returning GitHub users should use the same GitHub account to keep their existing cloud library. Username and GitHub logins are separate accounts. Save your password in a password manager. There is no password recovery yet.
+
+**Settings → Account** shows sync status and lets you sign out. Playlists, likes, follows, recent listening, imported metadata, both accents, saved colors, glass, icon, text size, language, equalizer, autoplay, shuffle, repeat and lyrics timing sync on launch, on resume, after edits and periodically while visible. Audio files, credentials, output devices and volume stay local. See [account service setup](cloud/accounts/README.md).
 
 ## Updates
 
@@ -48,7 +43,7 @@ Open **Settings → Updates** to check the public GitHub release feed. Linux, Wi
 
 Monochrome can ask you to complete its playback check before streaming or downloading. The short-lived session stays in the device cache. Playback checks for a complete local copy before resolving an internet stream, including after an app restart. Completed files play directly from the device. Partially downloaded files are never listed as available offline. Transfers use validated byte ranges to continue when the provider closes a connection early; the final filename appears only after all expected bytes have arrived.
 
-Downloads cover Monochrome songs and matched YouTube song fallbacks, including Spotify imports. Imported audio files are already local. YouTube sign-in or regional checks can prevent playback/downloads; these errors are shown and never bypassed. Music-video audio is not included in the offline downloader. Each recording is limited to 512 MB, and downloads reserve some free disk space. Artwork and discovery are still online features. PC-to-phone library copying is available below.
+Downloads support Monochrome and connected Navidrome recordings. Imported audio files and previous downloads stay local.
 
 ## Import music
 
@@ -56,12 +51,16 @@ Choose **Import** in Your library. **From a file** opens the device's audio pick
 
 To append tracks to an existing playlist, open that playlist and choose **Import** in its toolbar. Audio files are added in selection order. Spotify collections are added in export order, including repeated entries.
 
+### Yandex Music
+
+Select **From Yandex Music**. Paste a public playlist link or choose a JSON playlist, CSV with title and artist columns, or a UTF-8 text file containing one Artist – Title pair per line. Russian CSV headings are supported. Select a destination playlist or Liked Songs, check the track count, then confirm. Private playlists require an export. Undertone imports the metadata and looks for recordings in Monochrome.
+
 ### Spotify playlists and Liked Songs
 
 1. Select a Spotify account-data **ZIP**, its **Playlist / YourLibrary JSON files**, or a playlist **CSV** with song titles and artists. The dialog can open Spotify’s account privacy page to help obtain an export.
 2. Review the collections. Choose **New playlist** or **Liked Songs** for each; YourLibrary files are detected as liked songs automatically.
 3. Choose **Import selected collections**. Existing playlists are preserved. Normal playlists are added as new collections, while liked songs merge into Undertone’s Liked Songs.
-4. Recordings are matched against Monochrome using titles, artists, versions, and available duration/ISRC information, then YouTube if no clear match is found. Unclear matches stay as visible entries with **Choose recording**. Select a candidate to replace that entry throughout its playlists and Liked Songs.
+4. Recordings are matched against Monochrome using titles, artists, versions, and available duration/ISRC information. Unclear matches stay as visible entries with **Choose recording**. Select a candidate to replace that entry throughout its playlists and Liked Songs.
 
 Playlist positions and repeated entries are retained. Existing liked-song membership is preserved and deduplicated when matches resolve to the same recording. Spotify identifiers are kept as metadata. You can close the dialog and listen while matching continues. **Pause matching** stops after the current batch.
 
@@ -77,15 +76,15 @@ Public Spotify playlist links are a best-effort alternative. Spotify may expose 
 
 ## Listening and your library
 
-Search previews matching library tracks while you type. Monochrome and the optional Navidrome server return results independently. YouTube suggestions can follow when the catalog has no clear match. Saved songs from retired sources keep their positions in playlists and Liked Songs. Select one to look for a playable recording.
+Search previews matching library tracks while you type. Monochrome and the optional Navidrome server return results independently. Saved songs from retired sources keep their positions in playlists and Liked Songs. Select one to look for a playable recording.
 
-Artist and album names open dedicated pages. Discography has album/single filters, date/name sorting, and list/grid views. Home features artists from your recent listening, with likes and follows filling available spots. It filters out recently played tracks and includes related artists when Monochrome supplies them. A new library starts with a search prompt. Artist mixes play additional tracks by the selected artist. Music videos remain separate YouTube results and play their audio through the same player. Releases with no usable artwork automatically show a four-tile cover made from their first four songs. Missing song artwork uses generated title/color tiles; playlist covers use the same approach.
+Artist and album names open dedicated pages. Discography has album/single filters, date/name sorting, and list/grid views. Home features artists from your recent listening, with likes and follows filling available spots. It filters out recently played tracks and includes related artists when Monochrome supplies them. A new library starts with a search prompt. Artist mixes play additional tracks by the selected artist. Releases with no usable artwork automatically show a four-tile cover made from their first four songs. Missing song artwork uses generated title/color tiles; playlist covers use the same approach.
 
 Import or drag local audio into the app. Originals stay in place. Space plays/pauses, `/` opens search, and `M` mutes. The player’s **…** sound button shows the current mixer state and can restore Undertone’s output without changing other applications or the system master volume.
 
 Linux metadata normally lives at `~/.local/share/personal.undertone.player/library.json`, imported copies in `audio/`, and completed downloads in `downloads/`. Existing imports, likes, playlists, and follows retain the version-1 format, with optional download/import metadata. Installation updates app files separately under `~/.local/share/undertone/`.
 
-The app adds no advertising or analytics. Online search, artwork, matching, and streams contact the chosen providers. Their availability can change, and not every recording is guaranteed. No browser cookies or signed-in YouTube account are loaded.
+The app adds no advertising or analytics. Online search, artwork, matching, and streams contact the chosen providers. Their availability can change, and not every recording is guaranteed.
 
 ## Playlists and queue
 
@@ -103,7 +102,7 @@ Tap the artwork to expand Now playing. The song cover supplies the colors. On ph
 
 Open **Settings → Playback** for a five-band equalizer, presets, or a custom curve. Android maps the curve to the hardware bands provided by the device.
 
-**Settings → Playback → Lyrics settings** adjusts highlighting and scroll timing on this device. The initial setting displays lyrics one second earlier. Select **Original timing** to follow the recording’s timestamps without a shift. This setting also applies to previously cached lyrics.
+**Settings → Playback → Lyrics settings** adjusts highlighting and scroll timing. Better Lyrics follows the original timestamps by default. Other providers retain the previous one-second lead. Any manual override applies to all providers. Select **Original timing** to follow the recording’s timestamps without a shift. This setting also applies to previously cached lyrics.
 
 Animations follow the display callbacks supplied by the system WebView. The refresh rate can be lower than the monitor’s rate on some systems.
 
@@ -117,7 +116,7 @@ Search combines server and catalog songs. The Navidrome filter searches only you
 
 ## Build Linux
 
-Install Node.js, Rust, Tauri’s Linux development prerequisites, Python 3, mpv, yt-dlp, Deno, and uv or pip. Then:
+Install Node.js, Rust, Tauri’s Linux development prerequisites, Python 3, mpv, and uv or pip. Then:
 
 ```sh
 npm install
@@ -157,6 +156,6 @@ To build the Android release, run `python3 scripts/android_setup.py` once. Set `
 
 ## Build Windows
 
-On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.1.4-beta.1-windows-x64.zip`.
+On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.1.5-beta-windows-x64.zip`.
 
 The expected Android signing certificate SHA-256 is `ea5712d23e62568ceb43333a670275ed50777187fc7c52ce89ad4b8a516b2dfb`. The build helper also reads the original keystore from `.private/android-signing.p12` and the password from `.private/android-signing-password`. Git ignores the `.private` directory. Restrict access to it to the Windows account or Unix user that signs the release. User libraries and downloaded music are stored separately from the app.

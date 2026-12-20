@@ -1,3 +1,4 @@
+import { preferences } from './preferences.js';
 import {
   accountSnapshot, activateAccountLibrary, applyAccountSnapshot, decodeSnapshot, encodeSnapshot,
   mergeAccountSnapshots, sameSnapshot
@@ -21,20 +22,20 @@ export function libraryRevision(value) {
 }
 
 const messages = {
-  invalid_invite: 'That invite code is invalid, expired, or has already been used.',
-  invite_required: 'You need an invite code to register an Undertone account.',
+  invalid_credentials: 'Incorrect username or password.',
+  username_taken: 'That username is taken.',
+  invalid_request: 'Use 3–32 letters, numbers or underscores and at least 10 password characters.',
   sign_in_expired: 'The sign-in code expired or was declined. Start again.',
   try_later: 'Too many sign-in attempts. Try again in a minute.',
   too_large: 'This library is too large to sync. It is still saved on this device.',
   invalid_library: 'The account returned a library that this version couldn’t read.',
-  owner_required: 'Only the Undertone owner can generate invite codes.',
   signed_out: 'Your session expired. Sign in again to resume sync.',
   unavailable: 'Couldn’t reach the account service. Try again.',
   offline: 'Sync will retry when Undertone can connect.'
 };
 
 function validAccount(value) {
-  return /^[1-9]\d{0,19}$/.test(value?.id || '') && typeof value?.login === 'string';
+  return /^(?:[1-9]\d{0,19}|local:[a-f0-9-]{36})$/.test(value?.id || '') && typeof value?.login === 'string';
 }
 
 async function request(path, { token, method = 'GET', body, etag } = {}) {
@@ -63,7 +64,7 @@ function readAccountReply(reply) {
   return data;
 }
 
-export function accountSettings({ dialog, dialogTop, openDialog, readLibrary, persist, onLibraryChange, native, platform, toast }) {
+export function accountSettings({ dialog, dialogTop, openDialog, readLibrary, persist, onLibraryChange, onLock, native, platform, toast }) {
   let session = null;
   let flow = null;
   let busy = false;
@@ -75,13 +76,25 @@ export function accountSettings({ dialog, dialogTop, openDialog, readLibrary, pe
   let syncQueued = false;
   let remoteCheck = false;
   let problem = '';
-  let invite = '';
+  let register = false;
+  let username = '';
   let lastSync = 0;
   let dirty = true;
   let retries = 0;
 
+  function gate() {
+    document.documentElement.classList.toggle('auth-required', !session);
+    if (!session) {
+      onLock();
+      open();
+    } else if (dialog.dataset.kind === 'login') dialog.close();
+  }
+
+  dialog.addEventListener('cancel', event => { if (!session) event.preventDefault(); });
+  dialog.addEventListener('close', () => { if (!session && storageReady && !dialog.open) open(); });
+
   function redisplay() {
-    if (dialog.open && dialog.dataset.kind === 'account') open();
+    if (dialog.open && ['account', 'login'].includes(dialog.dataset.kind)) open();
   }
 
   function status(text) {
@@ -111,7 +124,8 @@ spellcheck="false" autocomplete="off" data-account-code>`;
   }
 
   function open() {
-    const header = `${dialogTop()}<h3 class="appearance-heading">${h(tr('Undertone account'))}</h3>`;
+    const header = !session ? `<div class="login-brand"><img src="./icons/green.svg" width="56" alt=""><b>undertone.</b></div>
+      <h2 id="dialog-title">${h(tr(register ? 'Create a free account' : 'Sign in'))}</h2>` : `${dialogTop()}<h3 class="appearance-heading">${h(tr('Undertone account'))}</h3>`;
     let body;
     if (!accountOrigin) {
       body = status('Account service is unavailable in this build.');
@@ -119,15 +133,9 @@ spellcheck="false" autocomplete="off" data-account-code>`;
       body = status('Open your library before signing in.');
     } else if (session) {
       body = `<p class="dialog-description">${h(tr('Signed in as {name}', { name: session.user.login }))}</p>
-        <p class="dialog-description">${h(tr('Your playlists, liked songs, and library sync between devices. Audio files are saved per device.'))}</p>
+        <p class="dialog-description">${h(tr('Your library, colors and audio settings sync across devices. Audio files stay on this device.'))}</p>
         ${status(syncMessage())}
         <div class="dialog-buttons">${action('account-sync', 'Sync now', 'secondary-btn', inSync || busy)}${action('account-out', 'Sign out', 'secondary-btn', busy)}</div>`;
-      if (session.user.owner) {
-        body += `<h3 class="appearance-heading">${h(tr('Invite codes'))}</h3>
-          <p class="dialog-description">${h(tr('Each code works for one registration and expires after 7 days.'))}</p>
-          <div class="dialog-buttons">${action('account-invite', 'Generate invite code', 'primary-btn', busy)}</div>
-          ${invite ? `<div class="account-code">${codeField('account-new-invite', 'New invite code', invite)}${action('account-copy', 'Copy invite code')}</div>` : ''}`;
-      }
     } else if (flow) {
       body = `<p class="dialog-description">${h(tr('Enter this code on GitHub, authorize Undertone, then return here.'))}</p>
         <div class="account-code">${codeField('account-device-code', 'GitHub sign-in code', flow.code)}${action('account-copy', 'Copy sign-in code')}</div>
@@ -135,14 +143,15 @@ spellcheck="false" autocomplete="off" data-account-code>`;
           `<a class="primary-btn" href="${GITHUB_URL}"${platform === 'ios' ? '' : ' target="_blank" rel="noopener noreferrer"'}>${h(tr('Open GitHub'))}</a>`}
           ${action('account-cancel', 'Cancel')}</div>${status(messages[problem] || 'Waiting for GitHub authorization…')}`;
     } else {
-      body = `<p class="dialog-description">${h(tr('New accounts need an invite code. Existing members can sign in with GitHub.'))}</p>
-        <form id="account-sign-in"><label for="account-invite-code">${h(tr('Invite code (new accounts)'))}</label>
-        <input id="account-invite-code" name="invite" class="dialog-input" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false"
-          value="${h(invite)}"${busy ? ' disabled' : ''}>
-        <div class="dialog-buttons"><button type="submit" class="primary-btn"${busy ? ' disabled' : ''}>${h(tr(busy ? 'Starting sign-in…' : 'Sign in with GitHub'))}</button></div></form>
-        ${status(messages[problem])}`;
+      body = `<form id="account-sign-in">
+        <label>${h(tr('Username'))}<input class="dialog-input" name="username" value="${h(username)}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required></label>
+        <label>${h(tr('Password'))}<input type="password" class="dialog-input" name="password" autocomplete="${register ? 'new-password' : 'current-password'}" maxlength="256" required></label>
+        ${status(messages[problem] || (register ? messages.invalid_request : ''))}
+        <button class="primary-btn" type="submit"${busy ? ' disabled' : ''}>${h(tr(busy ? 'Starting sign-in…' : register ? 'Create a free account' : 'Sign in'))}</button>
+        ${action('account-toggle', register ? 'I already have an account' : 'Create a free account', 'secondary-btn', busy)}
+        ${action('account-start-github', 'Sign in with GitHub', 'secondary-btn', busy)}</form>`;
     }
-    openDialog(header + body, 'account');
+    openDialog(header + body, session ? 'account' : 'login');
   }
 
   async function store(value) {
@@ -157,14 +166,45 @@ spellcheck="false" autocomplete="off" data-account-code>`;
     await persist();
   }
 
+  async function finish(user, token) {
+    if (!validAccount(user) || !TOKEN.test(token)) throw new Error('unavailable');
+    const value = { origin: accountOrigin, user, token };
+    await activate(user.id);
+    await store(value);
+    session = value;
+    signedInOnLoad = false;
+    flow = null;
+    username = problem = '';
+    register = false;
+    dirty = true;
+    lastSync = 0;
+    gate();
+    schedule(true);
+  }
+
   async function beginSignIn(form) {
     if (session || flow || busy || !storageReady || !accountOrigin) return;
-    invite = form.elements.invite.value;
+    const password = form?.elements.password.value;
+    if (form) username = form.elements.username.value.trim().toLowerCase();
     problem = '';
     busy = true;
     redisplay();
     try {
-      const reply = await request('sign-in', { method: 'POST', body: JSON.stringify({ invite }) });
+      if (form) {
+        if (!/^[a-z0-9_]{3,32}$/.test(username) || password.length < 10) throw new Error('invalid_request');
+        const bytes = value => new TextEncoder().encode(value);
+        const key = await crypto.subtle.importKey('raw', bytes(password), 'PBKDF2', false, ['deriveBits']);
+        const bits = await crypto.subtle.deriveBits({
+          name: 'PBKDF2', salt: bytes('Undertone v1:' + username), hash: 'SHA-256', iterations: 600000
+        }, key, 256);
+        const proof = Array.from(new Uint8Array(bits), b => b.toString(16).padStart(2, '0')).join('');
+        const result = readAccountReply(await request(register ? 'register' : 'login', {
+          method: 'POST', body: JSON.stringify({ username, proof })
+        }));
+        await finish(result.user, result.token);
+        return;
+      }
+      const reply = await request('sign-in', { method: 'POST', body: '{}' });
       const data = readAccountReply(reply);
       if (!TOKEN.test(data.token || '') || !data.code || !data.expiresAt) throw new Error('unavailable');
       flow = data;
@@ -197,25 +237,13 @@ spellcheck="false" autocomplete="off" data-account-code>`;
         signInTimer = setTimeout(pollSignIn, Math.max(1, data.interval || current.interval) * 1000);
         return;
       }
-      if (!validAccount(data)) throw new Error('unavailable');
-      const value = { origin: accountOrigin, token: current.token, user: data };
       busy = true;
-      try {
-        await store(value);
-        flow = null;
-        session = value;
-        invite = '';
-        lastSync = 0;
-        await activate(data.id);
-        problem = '';
-        schedule(true);
-      } finally {
-        busy = false;
-      }
+      try { await finish(data, current.token); }
+      finally { busy = false; }
     } catch (error) {
       if (flow !== current && session?.token !== current.token) return;
       problem = Object.hasOwn(messages, error.message) ? error.message : 'unavailable';
-      if (['invalid_invite', 'invite_required', 'sign_in_expired'].includes(problem)) flow = null;
+      if (problem === 'sign_in_expired') flow = null;
       else if (flow) signInTimer = setTimeout(pollSignIn, Math.max(10, current.interval) * 1000);
     } finally {
       if (redraw) redisplay();
@@ -233,7 +261,7 @@ spellcheck="false" autocomplete="off" data-account-code>`;
   async function clearSession(message = '') {
     clearTimeout(syncTimer);
     session = null;
-    invite = '';
+    gate();
     lastSync = 0;
     problem = message;
     try { await store(null); }
@@ -353,7 +381,7 @@ spellcheck="false" autocomplete="off" data-account-code>`;
   }
 
   async function start() {
-    if (!accountOrigin) return;
+    if (!accountOrigin) { open(); return; }
     let value;
     try {
       value = platform === 'ios' ? await native.invoke('load_account_session') : JSON.parse(localStorage.getItem(KEY));
@@ -362,9 +390,10 @@ spellcheck="false" autocomplete="off" data-account-code>`;
       session = value;
       signedInOnLoad = true;
     }
+    readLibrary().preferences = preferences();
     await activate(session?.user.id || '');
     storageReady = true;
-    redisplay();
+    gate();
     const check = () => {
       if (!document.hidden && !inSync) schedule(true);
     };
@@ -383,6 +412,7 @@ spellcheck="false" autocomplete="off" data-account-code>`;
 
   return {
     open, start, submit: beginSignIn,
+    get locked() { return !session; },
     changed: () => { dirty = true; schedule(false, document.hidden ? 0 : EDIT_DELAY); },
     actions: {
       'account-github': () => native.invoke('github_sign_in'),
@@ -394,30 +424,14 @@ spellcheck="false" autocomplete="off" data-account-code>`;
         busy = true;
         try {
           await clearSession();
-          if (navigator.onLine) await request('session', { token: current.token, method: 'DELETE' }).catch(() => {});
+          if (navigator.onLine) void request('session', { token: current.token, method: 'DELETE' }).catch(() => {});
         } finally {
           busy = false;
           redisplay();
         }
       },
-      'account-invite': async () => {
-        if (!session?.user.owner || busy) return;
-        const current = session;
-        busy = true;
-        problem = '';
-        redisplay();
-        try {
-          const reply = await request('invites', { token: current.token, method: 'POST' });
-          const data = readAccountReply(reply);
-          if (session === current) invite = data.code;
-        } catch (error) {
-          if (session === current && error.message === 'signed_out') await clearSession('signed_out');
-          else if (session === current) problem = Object.hasOwn(messages, error.message) ? error.message : 'unavailable';
-        } finally {
-          busy = false;
-          redisplay();
-        }
-      },
+      'account-toggle': () => { if (!busy) { register = !register; problem = ''; redisplay(); } },
+      'account-start-github': () => beginSignIn(),
       'account-copy': async () => {
         const input = dialog.querySelector('[data-account-code]');
         if (!input) return;

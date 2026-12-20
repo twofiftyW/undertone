@@ -253,19 +253,13 @@ test('file drags use the browser format in both interface languages', () => {
   } finally { setLanguage(before); }
 });
 
-test('a YouTube result can be played in either tab without changing a saved song into a video', () => {
-  const song = { id: 'youtube:ao4RCon11eY', remoteId: 'ao4RCon11eY', source: 'youtube', kind: 'song', title: 'Song', artist: 'Artist', spotifyUris: ['saved-uri'] };
-  const video = { ...song, title: 'Official video', kind: 'video', spotifyUris: [] };
-  const results = { tracks: rankTracks([song], 'Song'), videos: rankTracks([video, video], 'Song') };
-  assert.deepEqual(searchTracks(results, 'songs'), [song]);
-  assert.deepEqual(searchTracks(results, 'videos'), [video]);
-  assert.deepEqual(searchTracks({ tracks: [song] }, 'videos'), []);
-  assert.equal(canDownload(searchTracks(results, 'videos')[0]), false);
-  const saved = savedTrackMetadata({ ...video, queueKey: 'playing', playlistId: 'queue' }, song);
-  assert.deepEqual(saved, song);
-  assert.equal(canDownload(saved), true);
-  assert.deepEqual(savedTrackMetadata(video), video);
-  assert.deepEqual(savedTrackMetadata(song, video), song);
+test('retired songs only play from a previous download', async () => {
+  const song = { source: 'youtube', remoteId: 'ao4RCon11eY' };
+  const lookup = () => assert.fail('Retired catalog accessed');
+  const native = { invoke: async () => ({ nativePath: 'old.m4a' }) };
+  assert.equal((await resolveCatalogAudio(song, native, lookup)).url, 'old.m4a');
+  await assert.rejects(resolveCatalogAudio(song, null, lookup), /another recording/);
+  assert.equal(canDownload(song), false);
 });
 
 test("discography category filters and sorting leave the source collection intact", () => {
@@ -550,7 +544,7 @@ test('downloaded songs resolve from the device without resolving an internet str
   assert.equal(resolved.offline, true);
   assert.equal(canDownload(track), true);
   assert.equal(canDownload({ ...track, source: 'unmatched' }), false);
-  assert.equal(canDownload({ source: 'youtube', kind: 'song', remoteId: 'ao4RCon11eY' }), true);
+  assert.equal(canDownload({ source: 'youtube', kind: 'song', remoteId: 'ao4RCon11eY' }), false);
   assert.equal(canDownload({ source: 'youtube', kind: 'video', remoteId: 'ao4RCon11eY' }), false);
 });
 
@@ -568,7 +562,7 @@ test('a Monochrome cache miss resolves through the playback session, with offlin
   assert.deepEqual(await resolveCatalogAudio(track, null, signed, true), expected);
   assert.equal(await resolveCatalogAudio(track, native, noEngine, false, true), null);
 
-  for (const other of [{ source: 'youtube', remoteId: 'ao4RCon11eY' }, { ...track, remoteId: 'mono:track:' + track.remoteId }]) {
+  for (const other of [{ source: 'navidrome', remoteId: 'ao4RCon11eY' }, { ...track, remoteId: 'mono:track:' + track.remoteId }]) {
     const result = await resolveCatalogAudio(other, null, (operation, args) => {
       assert.equal(operation, 'resolve');
       assert.deepEqual(args, { id: other.remoteId, source: other.source, track: other, force: true });
@@ -605,7 +599,7 @@ test('a metadata-only PC import can be filled on Android and is skipped once its
   assert.equal(refreshed.tracks[id].nativePath, track.nativePath);
 });
 
-test('app icons follow the theme by default and restore a separate manual choice across restarts', async (t) => {
+test('app icons stay independent of the old theme across restarts', async (t) => {
   const dataset = { theme: 'amoled' };
   const preferences = new Map([['undertone-theme', 'amoled'], ['undertone-app-icon', 'green']]);
   let nativeIcon = 'blue';
@@ -622,7 +616,7 @@ test('app icons follow the theme by default and restore a separate manual choice
     window: { UndertoneDevice: bridge },
     document: { documentElement: { dataset }, querySelector: selector => selector.startsWith('link') ? favicon : null,
       getElementById: () => null, querySelectorAll: () => [] },
-    localStorage: { getItem: key => preferences.get(key), setItem: (key, value) => preferences.set(key, value) },
+    localStorage: { removeItem: key => preferences.delete(key), getItem: key => preferences.get(key), setItem: (key, value) => preferences.set(key, value) },
   };
   for (const [name, value] of Object.entries(globals)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -632,42 +626,19 @@ test('app icons follow the theme by default and restore a separate manual choice
       else delete globalThis[name];
     });
   }
-  const { restoreAppIcon, selectAppIcon, setIconSync, iconSyncEnabled, syncIconWithTheme } = await import('../web/app-icon.js');
+  const { restoreAppIcon, selectAppIcon, iconNames } = await import('../web/app-icon.js');
+  assert.equal(Object.keys(iconNames).length, 12);
   await restoreAppIcon();
-  assert.equal(iconSyncEnabled(), true);
-  assert.equal(nativeIcon, 'amoled');
-  assert.equal(dataset.appIcon, 'amoled');
-  await setIconSync(false);
-  // Existing users can recover their pre-sync launcher choice.
   assert.equal(dataset.appIcon, 'blue');
-  await assert.rejects(selectAppIcon('green'), /Launcher unavailable/);
-  assert.equal(dataset.appIcon, 'blue');
-  await selectAppIcon('gray');
-  assert.deepEqual(dataset, { theme: 'amoled', appIcon: 'gray' });
-  assert.equal(preferences.get('undertone-theme'), 'amoled');
-  assert.equal(preferences.get('undertone-app-icon'), nativeIcon);
-  assert.equal(favicon.href, './icons/gray.svg');
-  dataset.theme = 'blue';
-  await syncIconWithTheme();
+  await selectAppIcon('aurora');
   await restoreAppIcon();
-  assert.equal(iconSyncEnabled(), false);
-  assert.equal(nativeIcon, 'gray');
-  await setIconSync(true);
-  assert.equal(nativeIcon, 'blue');
-  dataset.theme = 'amoled';
-  await syncIconWithTheme();
-  assert.equal(nativeIcon, 'amoled');
-  await Promise.all([setIconSync(false), setIconSync(true), setIconSync(false)]);
-  assert.equal(nativeIcon, 'gray');
-  assert.equal(dataset.appIcon, 'gray');
-  preferences.clear();
-  nativeIcon = 'green';
-  dataset.theme = 'blue';
-  await restoreAppIcon();
-  assert.equal(iconSyncEnabled(), true);
-  assert.equal(nativeIcon, 'blue');
-  await setIconSync(false);
-  assert.equal(nativeIcon, 'blue');
+  assert.equal(dataset.appIcon, 'aurora');
+  assert.equal(nativeIcon, 'aurora');
+  await assert.rejects(selectAppIcon('green'));
+  assert.equal(dataset.appIcon, 'aurora');
+  await Promise.all([selectAppIcon('ice'), selectAppIcon('rose')]);
+  assert.equal(nativeIcon, 'rose');
+  assert.equal(preferences.get('undertone-app-icon'), 'rose');
 });
 
 test('background Spotify results are acknowledged only after the library is saved, and replay after an interrupted save', async () => {
