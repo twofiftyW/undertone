@@ -599,6 +599,15 @@ test('a metadata-only PC import can be filled on Android and is skipped once its
   assert.equal(refreshed.tracks[id].nativePath, track.nativePath);
 });
 
+test('every launcher color uses the original waveform, rim and highlights', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { iconNames } = await import('../web/preferences.js');
+  const shape = async id => (await readFile(new URL(`../web/icons/${id}.svg`, import.meta.url), 'utf8'))
+    .replace(/stop-color="#[a-f0-9]+"/gi, 'stop-color="swatch"');
+  const original = await shape('green');
+  for (const id of Object.keys(iconNames)) assert.equal(await shape(id), original, id);
+});
+
 test('app icons stay independent of the old theme across restarts', async (t) => {
   const dataset = { theme: 'amoled' };
   const preferences = new Map([['undertone-theme', 'amoled'], ['undertone-app-icon', 'green']]);
