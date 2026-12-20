@@ -59,12 +59,12 @@ export function activeLyricIndex(lines, seconds) {
 
 // Keep media time and the visual lead separate. Only lyrics and their
 // tap targets use the lead. File timestamps and player controls stay exact.
-export function lyricLead() {
+export function lyricLead(provider) {
   try {
     const value = localStorage.getItem('undertone.lyricsLead');
     if (value != null && Number.isFinite(+value)) return Math.max(-2, Math.min(2, +value));
   } catch {}
-  return 1;
+  return provider === 'Better Lyrics' ? 0 : 1;
 }
 
 export function lyricPosition(position, elapsedMs, running, lead) {

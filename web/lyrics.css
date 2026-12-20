@@ -66,7 +66,7 @@ dialog[data-kind="lyrics"] [hidden] { display: none; }
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 17px;
+  font-size: calc(17px * var(--ui-scale,1));
   font-weight: 650;
   letter-spacing: -.025em;
 }
@@ -190,7 +190,7 @@ dialog[data-kind="lyrics"] [hidden] { display: none; }
   padding: 8px 16px;
   min-height: 44px;
   border-radius: 999px;
-  font-size: 13px; font-weight: 650;
+  font-size: calc(13px * var(--ui-scale,1)); font-weight: 650;
   background: #ffffff1e;
   color: white;
   pointer-events: auto;
@@ -203,15 +203,15 @@ dialog[data-kind="lyrics"] [hidden] { display: none; }
   gap: 12px;
   min-height: 44px; padding-inline: 8px;
 }
-.lyrics-credit { color: #ffffffa8; font-size: 11px; font-weight: 600; letter-spacing: .09em; }
-.lyrics-note { grid-area: 3 / 1; padding: 0 8px; font-size: 12px; color: #ffffffe0; }
+.lyrics-credit { color: #ffffffa8; font-size: calc(11px * var(--ui-scale,1)); font-weight: 600; letter-spacing: .09em; }
+.lyrics-note { grid-area: 3 / 1; padding: 0 8px; font-size: calc(12px * var(--ui-scale,1)); color: #ffffffe0; }
 .lyrics-player { grid-area: player; margin-top: clamp(12px,2.8vh,32px); }
 .lyrics-timeline {
   display: grid;
   grid-template-columns: 1fr 1fr;
   align-items: center;
   color: #ffffffb8;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-scale,1));
   font-variant-numeric: tabular-nums;
 }
 .lyrics-duration { justify-self: end; }
@@ -265,8 +265,8 @@ dialog[data-kind="lyrics"] [hidden] { display: none; }
   .lyrics-recording { display: flex; align-items: center; gap: 12px; width: 100%; }
   .lyrics-cover { flex: none; width: 46px; border-radius: 8px; }
   .lyrics-metadata { margin: 0; }
-  .lyrics-title { -webkit-line-clamp: 1; font-size: 17px; line-height: 1.25; }
-  .lyrics-artist { margin-top: 2px; font-size: 13px; }
+  .lyrics-title { -webkit-line-clamp: 1; font-size: calc(17px * var(--ui-scale,1)); line-height: 1.25; }
+  .lyrics-artist { margin-top: 2px; font-size: calc(13px * var(--ui-scale,1)); }
   .lyrics-backdrop img { filter: blur(34px) saturate(1.45) contrast(.88); }
   .lyrics-line { font-size: clamp(26px,7.4vw,39px); line-height: 1.23; }
   .lyrics-plain { font-size: clamp(21px,5.6vw,28px); }

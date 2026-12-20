@@ -118,8 +118,8 @@ async function readSpotifyPages(parsed, readPage) {
   return parsed;
 }
 
-export async function parseSpotifyFile(file) {
-  const filename = encodeURIComponent(file.name);
+export async function parseSpotifyFile(file, yandex = false) {
+  const filename = encodeURIComponent((yandex ? 'yandex:' : '') + file.name);
   if (device || ios) return nativeRuntime.invoke('parse_spotify', file, { headers: { 'x-import-name': filename } });
   const token = await nativeRuntime.invoke('begin_spotify_file');
   try {

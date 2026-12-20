@@ -60,7 +60,7 @@ test('library sync preserves distinct edits, removals, repeated tracks, and devi
   assert.equal(device.downloads['song-a'].nativePath, '/device/local.flac');
 });
 
-test('Cloudflare accounts accept only owner invites and protect concurrent library writes', async t => {
+test('Cloudflare accounts accept free and GitHub sign-ins and protect concurrent library writes', async t => {
   let identity = 11;
   const miniflare = new Miniflare(convertV4MiniflareOptions({
     modules: true, scriptPath: path('./worker.js'), compatibilityDate: '2026-11-23',
@@ -87,6 +87,7 @@ test('Cloudflare accounts accept only owner invites and protect concurrent libra
   const migration = await readFile(path('./migrations/0001_accounts.sql'), 'utf8');
   const statements = migration.replace(/^--.*$/gm, '').trim().split(/;\s*(?=CREATE |$)/).filter(Boolean);
   await db.batch(statements.map(sql => db.prepare(sql)));
+  await db.prepare(await readFile(path('./migrations/0002_credentials.sql'), 'utf8')).run();
   const api = (route, options = {}, token) => miniflare.dispatchFetch('http://undertone.test' + route, {
     ...options, headers: { ...options.headers, ...(token ? { Authorization: 'Bearer ' + token } : {}) }
   });
@@ -101,34 +102,22 @@ test('Cloudflare accounts accept only owner invites and protect concurrent libra
   const poll = token => api('/v1/sign-in/poll', { method: 'POST' }, token);
   assert.equal((await api('/v1/library')).status, 401);
 
-  const attempted = await poll(await start(11));
-  assert.equal(attempted.status, 403);
-  assert.equal((await attempted.json()).error, 'invite_required');
-
-  const firstCode = randomBytes(16).toString('hex');
-  await db.prepare('INSERT INTO invites VALUES (?, ?, ?)').bind(hash(firstCode), soon(), '11').run();
-  assert.equal((await poll(await start(12, firstCode))).status, 403);
-  const owner = await start(11, firstCode);
-  assert.deepEqual(await (await poll(owner)).json(), { id: '11', login: 'account-11', owner: true });
-  assert.equal(await db.prepare('SELECT 1 FROM invites WHERE hash = ?').bind(hash(firstCode)).first(), null);
-
-  const code = await (await api('/v1/invites', { method: 'POST' }, owner)).json();
-  const a = await start(11, code.code);
-  const b = await start(12, code.code);
-  const c = await start(13, code.code);
+  const owner = await start(11);
+  const a = await start(11);
+  assert.equal((await poll(owner)).status, 200);
   assert.equal((await poll(a)).status, 200);
-  const replies = await Promise.all([poll(b), poll(c)]);
-  assert.deepEqual(replies.map(reply => reply.status).sort(), [200, 403]);
-  const member = replies[0].ok ? b : c;
-  const memberId = (await (await api('/v1/session', {}, member)).json()).id;
-  assert.equal((await poll(await start(Number(memberId)))).status, 200);
-  assert.equal((await api('/v1/invites', { method: 'POST' }, member)).status, 403);
-
-  const expired = randomBytes(16).toString('hex');
-  await db.prepare('INSERT INTO invites VALUES (?, ?, NULL)').bind(hash(expired), soon() - 2 * day).run();
-  assert.equal((await api('/v1/sign-in', { method: 'POST', body: JSON.stringify({ invite: expired }) })).status, 403);
-  assert.equal((await api('/v1/sign-in', { method: 'POST', body: JSON.stringify({ invite: code.code }) })).status, 403);
-
+  assert.equal((await api('/v1/invites', { method: 'POST' }, owner)).status, 404);
+  const password = (route, proof = hash('test')) => api('/v1/' + route, {
+    method: 'POST', body: JSON.stringify({ username: 'test_user', proof })
+  });
+  const result1 = await password('register');
+  assert.equal(result1.status, 201);
+  const { token: member, user } = await result1.json();
+  assert.match(user.id, /^local:/);
+  assert.equal((await password('register')).status, 409);
+  assert.equal((await password('login', hash('wrong'))).status, 401);
+  assert.deepEqual((await (await password('login')).json()).user, user);
+  assert.equal((await api('/v1/session', {}, member)).status, 200);
   const get = (token, etag) => api('/v1/library', { headers: etag ? { 'If-None-Match': etag } : {} }, token);
   const put = (token, etag, body) => api('/v1/library', { method: 'PUT', headers: { 'If-Match': etag }, body }, token);
   const blank = await get(owner);
@@ -145,4 +134,26 @@ test('Cloudflare accounts accept only owner invites and protect concurrent libra
   assert.equal((await api('/v1/session', { method: 'DELETE' }, a)).status, 204);
   assert.equal((await get(a)).status, 401);
   assert.equal((await get(owner)).status, 200);
+});
+
+test('portable settings merge per field, preserve privacy and stay with the signed-in user', () => {
+  const settings = { primary: '#abcdef', secondary: '#fedcba', scale: 100, icon: 'aurora' };
+  const clean = preferences => accountSnapshot({ preferences });
+  const base = clean(settings);
+  const local = clean({ ...settings, primary: '#123456', token: 'secret', scale: 300, password: 'secret' });
+  const remote = clean({ ...settings, secondary: '#111111', scale: 125 });
+  assert.equal(JSON.stringify(local).includes('secret'), false);
+  assert.equal(local.preferences.scale, undefined);
+  const merged = mergeAccountSnapshots(base, clean({ ...settings, primary: '#123456' }), remote);
+  assert.deepEqual(merged.preferences, { ...remote.preferences, primary: '#123456' });
+  assert.deepEqual(mergeAccountSnapshots(accountSnapshot(), clean({icon:'green'}), remote), remote);
+  const device = emptyLibrary();
+  device.preferences = { ...settings };
+  activateAccountLibrary(device, '11');
+  device.preferences.icon = 'coral';
+  activateAccountLibrary(device, '');
+  activateAccountLibrary(device, '22');
+  assert.deepEqual(device.preferences, {});
+  activateAccountLibrary(device, '11');
+  assert.equal(device.preferences.icon, 'coral');
 });

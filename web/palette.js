@@ -1,6 +1,5 @@
 import { tr } from './i18n.js';
 
-const defaults = { green: ['#57edbc','#a591ff'], blue: ['#6ccaff','#db87ff'], amoled: ['#e1e4ff','#92bcff'], gray: ['#ffb683','#ff779d'] };
 const swatches = ['#fa5966','#ff9039','#ffca49','#9fe369','#57edbc','#42d1f6','#5689ff','#a591ff','#eb86ff','#ff72a7'];
 const valid = hex => /^#[0-9a-f]{6}$/i.test(hex);
 const rgb = hex => hex.slice(1).match(/../g).map(v => parseInt(v, 16));
@@ -18,15 +17,15 @@ export function toHex([h,s,v]) {
   }).join('');
 }
 
-export function palette(desktop) {
+export function palette(glassSupported) {
   const root = document.documentElement;
   let stored = {};
   try { stored = JSON.parse(localStorage.getItem('undertone.colors')) || {}; } catch {}
-  let colors, glass = desktop && stored.glass === true;
+  let colors, glass = glassSupported && stored.glass === true;
   let saved = Array.isArray(stored.saved) ? stored.saved.filter(valid).slice(0,10) : [];
   function apply() {
     colors = Array.isArray(stored.colors) && stored.colors.length === 2 && stored.colors.every(valid)
-      ? stored.colors : [...defaults[root.dataset.theme]];
+      ? stored.colors : ['#57edbc','#a591ff'];
     const [r,g,b] = rgb(colors[0]);
     const light = (r*.299 + g*.587 + b*.114) > 154;
     root.style.setProperty('--primary', colors[0]);
@@ -41,6 +40,7 @@ export function palette(desktop) {
     stored = { colors, saved, glass };
     apply();
     localStorage.setItem('undertone.colors', JSON.stringify(stored));
+    window.dispatchEvent(new Event('preferences-changed'));
   }
   function mount(el) {
     let index = 0, values = hsv(colors[index]);
@@ -53,7 +53,7 @@ export function palette(desktop) {
           <button type="button" class="save-color">+ ${tr('Save color')}</button></div>
         <div class="swatches"></div>
       </div>
-      ${desktop ? `<label class="glass-row">Liquid Glass<input class="switch" type="checkbox" ${glass ? 'checked' : ''}></label>` : ''}`;
+      ${glassSupported ? `<label class="glass-row">Liquid Glass<input class="switch" type="checkbox" ${glass ? 'checked' : ''}></label>` : ''}`;
     const field = el.querySelector('.sv'), picker = el.querySelector('.picker');
     const hue = el.querySelector('.hue'), hex = el.querySelector('.hex-row input');
     const clamp = n => Math.min(1,Math.max(0,n));
@@ -105,7 +105,7 @@ export function palette(desktop) {
         chips(); save();
       }
     };
-    if (desktop) el.querySelector('.switch').onchange = e => { glass = e.target.checked; save(); };
+    if (glassSupported) el.querySelector('.switch').onchange = e => { glass = e.target.checked; save(); };
     paint(); chips();
   }
   return { mount };

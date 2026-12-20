@@ -112,7 +112,7 @@ def search(query):
     for item in raw.get('tracks', []):
         album_id = 'mono:album:' + str(item.get('releaseId') or '')
         songs.append(track(item, album=by_id.get(album_id)))
-    return {'tracks': unique(songs), 'artists': unique(artist_card(a) for a in raw.get('artists', [])), 'albums': albums, 'needsVideoFallback': False}
+    return {'tracks': unique(songs), 'artists': unique(artist_card(a) for a in raw.get('artists', [])), 'albums': albums}
 
 
 def artist(ident, extended=True):
@@ -134,7 +134,7 @@ def artist(ident, extended=True):
         if album:
             songs.extend(track(t, credits, album) for t in r.get('tracks', []))
     related = unique(artist_card(a) for a in [*raw.get('relatedArtists', []), *raw.get('similarArtists', [])])
-    return {**profile, 'description': str(raw.get('biography') or raw.get('bio') or ''), 'monthlyListeners': '', 'subscribers': '', 'tracks': unique(songs), 'videos': [], 'albums': [r for r in releases if r['type'] == 'Album'], 'singles': [r for r in releases if r['type'] != 'Album'], 'related': related}
+    return {**profile, 'description': str(raw.get('biography') or raw.get('bio') or ''), 'monthlyListeners': '', 'subscribers': '', 'tracks': unique(songs), 'albums': [r for r in releases if r['type'] == 'Album'], 'singles': [r for r in releases if r['type'] != 'Album'], 'related': related}
 
 
 def album(ident):

@@ -51,8 +51,7 @@ export function lyricsLayout() {
 export function showLyricsTrack(dialog, track) {
   dialog.querySelector('.lyrics-title').textContent = track.title;
   dialog.querySelector('.lyrics-artist').textContent = track.artist || '';
-  const youtube = track.source === 'youtube' && /^[\w-]{11}$/.test(track.remoteId || '');
-  const artwork = track.artwork || track.album?.artwork || (youtube ? `https://i.ytimg.com/vi/${track.remoteId}/hqdefault.jpg` : '');
+  const artwork = track.artwork || track.album?.artwork || '';
   const previous = dialog.querySelector('.lyrics-cover img');
   if (previous.getAttribute('src') === artwork) return;
   const backdrop = dialog.querySelector('.lyrics-backdrop');

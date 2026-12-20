@@ -5,9 +5,7 @@ export async function isDuplicateImport(listed, track, bytes, androidDevice) {
 }
 
 export function savedTrackMetadata(track, previous) {
-  // YouTube song and video views share an ID. Playing its video must keep a saved song downloadable.
-  const keepSong = track.source === 'youtube' && track.kind === 'video' && previous?.source === 'youtube' && previous.kind !== 'video';
-  const { queueKey, playlistId, manuallyQueued, ...metadata } = keepSong ? previous : track;
+  const { queueKey, playlistId, manuallyQueued, ...metadata } = track;
   if (previous?.spotifyImportIds || track.spotifyImportIds) {
     metadata.spotifyImportIds = [...new Set([...(previous?.spotifyImportIds || []), ...(track.spotifyImportIds || [])])];
   }
@@ -28,18 +26,19 @@ export function supportedRecording(track) {
 
 export function canDownload(track) {
   return track?.source === 'navidrome' && /^[A-Za-z0-9_-]{1,96}$/.test(track.remoteId || '') ||
-    track?.source === 'monochrome' && /^\d{17,20}$/.test(String(track.remoteId)) || track?.source === 'youtube' && track.kind !== 'video' && /^[A-Za-z0-9_-]{11}$/.test(String(track.remoteId));
+    track?.source === 'monochrome' && /^\d{17,20}$/.test(String(track.remoteId));
 }
 
 // Check the device before resolving a network stream, including after a restart.
 export async function resolveCatalogAudio(track, native, request, force = false, offlineOnly = false) {
-  if (canDownload(track)) {
+  if (canDownload(track) || track.source === 'youtube') {
     if (native) {
       const file = await native.invoke('offline_file', { id: track.remoteId, source: track.source });
       if (file) return { ...file, url: file.nativePath, offline: true };
     }
   }
   if (offlineOnly) return null;
+  if (track.source === 'youtube') throw new Error('Choose another recording.');
   return request('resolve', { id: track.remoteId, source: track.source, track, force });
 }
 
@@ -70,10 +69,11 @@ export async function prepareSpotifyCollections(library, selected, targetPlaylis
   const placeholders = new Map();
   const liked = new Set();
   const playlists = [];
-  const previous = library.playlists.filter(playlist => playlist.importedFrom === 'Spotify');
+  const previous = library.playlists.filter(playlist => ['Spotify', 'Yandex Music'].includes(playlist.importedFrom));
   const reused = new Map();
   const additions = new Map();
   for (const item of selected) {
+    const provider = item.provider === 'Yandex Music' ? 'Yandex Music' : 'Spotify';
     const ids = [];
     const sourceIds = [];
     for (let offset = 0; offset < item.tracks.length; offset += 128) {
@@ -93,7 +93,7 @@ export async function prepareSpotifyCollections(library, selected, targetPlaylis
       if (offset + chunk.length < item.tracks.length) await new Promise(resolve => setTimeout(resolve, 0));
     }
     if (!targetPlaylistId && item.kind === 'liked') continue;
-    const keyBytes = new TextEncoder().encode(JSON.stringify([item.sourceUrl || '', item.name, sourceIds]));
+    const keyBytes = new TextEncoder().encode(JSON.stringify([item.sourceUrl || (provider === 'Spotify' ? '' : provider), item.name, sourceIds]));
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', keyBytes));
     const importKey = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
     if (targetPlaylistId) {
@@ -102,11 +102,11 @@ export async function prepareSpotifyCollections(library, selected, targetPlaylis
     }
     // Older imports have no fingerprint. Reuse only a complete ordered match
     // from Spotify, including every duplicate, and consume each playlist once.
-    const existing = previous.find(playlist => !reused.has(playlist.id) &&
+    const existing = previous.find(playlist => playlist.importedFrom === provider && !reused.has(playlist.id) &&
       (playlist.spotifyImportKey ? playlist.spotifyImportKey === importKey :
         playlist.name === item.name && playlist.trackIds.length === ids.length && ids.every((id, i) => id === playlist.trackIds[i])));
     if (existing) reused.set(existing.id, importKey);
-    else playlists.push({ id: crypto.randomUUID(), name: item.name, trackIds: ids, importedFrom: 'Spotify', spotifyImportKey: importKey, importedAt: Date.now() });
+    else playlists.push({ id: crypto.randomUUID(), name: item.name, trackIds: ids, importedFrom: provider, spotifyImportKey: importKey, importedAt: Date.now() });
   }
   return { placeholders, liked, playlists, reused, additions };
 }

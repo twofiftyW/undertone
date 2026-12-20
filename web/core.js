@@ -78,7 +78,7 @@ export function rankTracks(list, query) {
 }
 
 export function searchTracks(results, category) {
-  return category === "videos" ? results.videos || [] : results.tracks;
+  return results.tracks;
 }
 
 export function sortReleases(releases, filter = "all", sort = "date") {

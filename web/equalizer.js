@@ -44,6 +44,7 @@ export function equalizer(apply) {
     clearTimeout(timer);
     timer = setTimeout(() => {
       localStorage.setItem('undertone.eq', JSON.stringify({ enabled, custom, name }));
+      window.dispatchEvent(new Event('preferences-changed'));
       apply(enabled ? bands() : null);
     }, live ? 42 : 0);
   }

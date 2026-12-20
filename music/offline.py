@@ -78,9 +78,6 @@ def download(ident, source='monochrome'):
         ident = monochrome.identifier(ident, 'track')
         filename = ident + '.flac'
         url = monochrome.stream_url(ident)
-    elif source == 'youtube' and re.fullmatch(r'[A-Za-z0-9_-]{11}', ident):
-        filename = None
-        url = None
     else:
         raise ValueError('Choose a supported song to download.')
     directory = os.environ.get('UNDERTONE_DOWNLOAD_DIR')
@@ -90,14 +87,6 @@ def download(ident, source='monochrome'):
     root.mkdir(parents=True, exist_ok=True)
     if entry := find_download(root, ident, source):
         return entry
-    if source == 'youtube':
-        import backend
-        recording = backend.resolve(ident)
-        extension = recording.get('format')
-        if extension not in YOUTUBE_FORMATS:
-            raise ValueError('This YouTube recording has no supported offline audio format.')
-        url = recording['url']
-        filename = 'youtube-' + ident + '.' + extension
     destination = root / filename
     partial = root / (ident + f'.{uuid.uuid4().hex}.part')
     written = 0

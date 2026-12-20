@@ -1,5 +1,5 @@
 dialog[data-kind="appearance"] { width: min(434px, calc(100vw - 28px)); }
-.appearance-heading { margin: 0 0 9px; font-size: 13px; font-weight: 650; color: var(--text); }
+.appearance-heading { margin: 0 0 9px; font-size: calc(13px * var(--ui-scale,1)); font-weight: 650; color: var(--text); }
 .icon-heading { margin-top: 22px; }
 .icon-choice { display: block; position: relative; cursor: pointer; }
 .icon-choice > input {
@@ -25,16 +25,6 @@ dialog[data-kind="appearance"] { width: min(434px, calc(100vw - 28px)); }
 .icon-choice > input:checked + .icon-card { border-color: var(--accent); }
 .icon-choice > input:focus-visible + .icon-card { outline: 2px solid var(--accent); outline-offset: 3px; }
 
-.icon-sync {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  font-size: 13px;
-  cursor: pointer;
-}
-.icon-sync input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
-.icon-sync img { margin-inline-start: auto; }
 .app-icon-choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 9px; }
 .app-icon-choices[hidden] { display: none; }
 .icon-card {
@@ -42,7 +32,7 @@ dialog[data-kind="appearance"] { width: min(434px, calc(100vw - 28px)); }
   justify-content: center;
   gap: 7px;
   padding: 10px 2px 8px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-scale,1));
   font-weight: 600;
 }
 .icon-card img { display: block; }
@@ -60,7 +50,7 @@ dialog[data-kind="appearance"] { width: min(434px, calc(100vw - 28px)); }
   stroke-width: 3;
 }
 .icon-choice > input:checked + .icon-card .icon { display: block; }
-.app-icon-error { margin: 10px 0 0; color: var(--text); font-size: 12px; }
+.app-icon-error { margin: 10px 0 0; color: var(--text); font-size: calc(12px * var(--ui-scale,1)); }
 .app-icon-error:empty { display: none; }
 
 @media (max-width: 400px) {
@@ -70,7 +60,7 @@ dialog[data-kind="appearance"] { width: min(434px, calc(100vw - 28px)); }
 
 .settings-button { width:38px; height:38px; border:1px solid var(--border); border-radius:10px; background:var(--panel); }
 .settings-tabs { display:flex; flex-wrap:wrap; gap:5px; margin:0 0 18px; padding-bottom:9px; border-bottom:1px solid var(--line); }
-.settings-tabs button { padding:8px 9px; color:var(--secondary); border-radius:7px; font-size:12px; font-weight:600; }
+.settings-tabs button { padding:8px 9px; color:var(--secondary); border-radius:7px; font-size:calc(12px * var(--ui-scale,1)); font-weight:600; }
 .settings-tabs button:hover { background:var(--panel); }
 .settings-tabs button[aria-current="page"] { background:var(--accent-tint); color:var(--accent); }
 #recording-search { display:flex; gap:8px; margin:12px 0; }
@@ -78,9 +68,28 @@ dialog[data-kind="appearance"] { width: min(434px, calc(100vw - 28px)); }
 .pair-request { display:grid; gap:5px; margin:12px 0; padding:12px; background:var(--panel); border:1px solid var(--line); border-radius:10px; }
 .pair-request small { color:var(--muted); }
 .pair-request .dialog-buttons { margin-top:4px; flex-wrap:wrap; }
-#account-sign-in label, .account-code label { display:block; margin-bottom:6px; color:var(--secondary); font-size:13px; }
+#account-sign-in label, .account-code label { display:block; margin-bottom:6px; color:var(--secondary); font-size:calc(13px * var(--ui-scale,1)); }
 #account-sign-in .dialog-input, .account-code .dialog-input { width:100%; }
 .account-code { margin:14px 0; }
 .account-code .dialog-input { font-family:monospace; }
 .account-code button { margin-top:8px; }
 .dialog-buttons a.primary-btn { display:inline-flex; align-items:center; text-decoration:none; }
+
+.auth-required body > :not(#dialog) { visibility:hidden }
+.auth-required dialog::backdrop { background:radial-gradient(ellipse at 18% 0%,var(--mist),transparent 65%),radial-gradient(ellipse at 90% 90%,var(--iris),transparent 62%),var(--bg) }
+dialog[data-kind=login] { width:min(392px,calc(100vw - 32px)); padding:clamp(20px,5vw,32px); margin:auto; border-radius:26px; background:var(--panel); border:1px solid var(--border) }
+.login-brand { display:flex; align-items:center; gap:12px; font-size:calc(26px * var(--ui-scale,1)); letter-spacing:-1.3px; margin-bottom:22px }
+#account-sign-in { display:grid; gap:10px; margin-top:20px }
+#account-sign-in .dialog-input { margin-top:6px }
+#account-sign-in button { justify-content:center; min-height:44px; height:auto }
+#account-sign-in [data-action=account-toggle] { border:none; color:var(--accent) }
+.scale-row { display:flex; align-items:center; gap:12px; margin:18px 0; font-size:calc(14px * var(--ui-scale,1)) }
+.scale-row input { min-width:60px; flex:1; accent-color:var(--accent) }
+.scale-row output { min-width:4ch; color:var(--ice) }
+
+.large-text .app-icon-choices { grid-template-columns:repeat(3,minmax(0,1fr)) }
+
+dialog[data-kind=login]:focus { outline:none }
+#account-sign-in button { font-size:calc(14px * var(--ui-scale,1)); font-weight:600 }
+#account-sign-in [data-action=account-start-github] { background:var(--surface-raised) }
+#account-sign-in .dialog-input { font-size:calc(16px * var(--ui-scale,1)) }

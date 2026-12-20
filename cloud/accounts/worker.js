@@ -1,5 +1,4 @@
 const DAY = 86400;
-const INVITE = /^[a-f0-9]{32}$/;
 const TOKEN = /^[a-f0-9]{64}$/;
 const REVISION = /^(0|[a-f0-9-]{36})$/;
 const LIBRARY_LIMIT = 24 * 1024 * 1024;
@@ -72,25 +71,49 @@ async function githubPost(path, fields) {
   return result;
 }
 
-async function startSignIn(request, env) {
-  if (!env.GITHUB_CLIENT_ID || !/^[1-9]\d*$/.test(env.OWNER_GITHUB_ID || '')) return failure('unavailable', 503);
-  if (env.SIGN_IN_LIMIT && !(await env.SIGN_IN_LIMIT.limit({ key: request.headers.get('CF-Connecting-IP') || 'local' })).success) {
-    return failure('try_later', 429);
-  }
-  let body;
-  try {
-    body = JSON.parse(await readBody(request, 1024));
-  } catch (error) {
+async function passwordSignIn(request, env, register) {
+  let data;
+  try { data = JSON.parse(await readBody(request, 1024)); }
+  catch (error) {
     if (error instanceof BodyTooLarge) throw error;
     return failure('invalid_request', 400);
   }
-  if (!body || typeof body.invite !== 'string') return failure('invalid_request', 400);
-  const code = body.invite.trim().toLowerCase();
-  if (code && !INVITE.test(code)) return failure('invalid_invite', 400);
-  const inviteHash = code ? await hash(code) : null;
-  if (inviteHash && !await env.DB.prepare('SELECT 1 FROM invites WHERE hash = ? AND expires_at > ?').bind(inviteHash, now()).first()) {
-    return failure('invalid_invite', 403);
+  const login = data?.username;
+  if (typeof login !== 'string' || !/^[a-z0-9_]{3,32}$/.test(login) ||
+      typeof data.proof !== 'string' || !TOKEN.test(data.proof)) return failure('invalid_request', 400);
+  const db = env.DB;
+  const row = await db.prepare('SELECT * FROM credentials WHERE username = ?').bind(login).first();
+  const id = register ? 'local:' + crypto.randomUUID() : row?.account_id;
+  // The client performs the expensive first pass. Add a random, per-account
+  // salt here so the submitted credential is never stored in D1.
+  const salt = register || !row ? random(16) : row.salt;
+  const bytes = value => new TextEncoder().encode(value);
+  const key = await crypto.subtle.importKey('raw', bytes(data.proof), 'PBKDF2', false, ['deriveBits']);
+  const verifier = hex(new Uint8Array(await crypto.subtle.deriveBits({
+    name: 'PBKDF2', hash: 'SHA-256', salt: bytes(salt), iterations: 25000
+  }, key, 256)));
+  if (!register && (!row || !crypto.subtle.timingSafeEqual(bytes(row.verifier), bytes(verifier)))) {
+    return failure('invalid_credentials', 401);
   }
+  if (register && row) return failure('username_taken', 409);
+  const token = random(32);
+  const statements = [];
+  if (register) {
+    // Existing installations require a unique value in the retired invite column.
+    statements.push(db.prepare('INSERT INTO accounts (id, login, invite_hash) VALUES (?, ?, ?)').bind(id, login, id),
+      db.prepare('INSERT INTO credentials VALUES (?, ?, ?, ?)').bind(login, id, salt, verifier));
+  }
+  statements.push(db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await hash(token), id, now() + 90 * DAY));
+  try { await db.batch(statements); }
+  catch (error) {
+    if (register && /UNIQUE constraint failed: credentials.username/.test(error.message)) return failure('username_taken', 409);
+    throw error;
+  }
+  return json({ token, user: publicAccount({ id, login }, env) }, register ? 201 : 200);
+}
+
+async function startSignIn(env) {
+  if (!env.GITHUB_CLIENT_ID) return failure('unavailable', 503);
   const grant = await githubPost('/login/device/code', { client_id: env.GITHUB_CLIENT_ID });
   if (!grant.device_code || !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(grant.user_code || '') ||
       !Number.isSafeInteger(grant.expires_in) || !Number.isSafeInteger(grant.interval)) return failure('unavailable', 503);
@@ -99,7 +122,7 @@ async function startSignIn(request, env) {
   const interval = Math.max(5, grant.interval);
   const expiresAt = created + Math.min(900, grant.expires_in);
   await env.DB.prepare('INSERT INTO sign_ins VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(await hash(token), grant.device_code, inviteHash, expiresAt, interval, created + interval).run();
+    .bind(await hash(token), grant.device_code, null, expiresAt, interval, created + interval).run();
   return json({ token, code: grant.user_code, interval, expiresAt });
 }
 
@@ -142,28 +165,13 @@ async function pollSignIn(env, tokenHash) {
   const login = profile.login;
   if (!/^[1-9]\d{0,19}$/.test(id) || !/^[a-zA-Z0-9-]{1,39}$/.test(login || '')) return failure('unavailable', 503);
   const verifiedAt = now();
-  const [, , signedIn] = await db.batch([
-    db.prepare(`INSERT INTO accounts (id, login, invite_hash)
-       SELECT ?, ?, hash FROM invites
-       WHERE hash = ? AND expires_at > ? AND (reserved_for IS NULL OR reserved_for = ?)
-       ON CONFLICT(id) DO NOTHING`).bind(id, login, flow.invite_hash, verifiedAt, id),
-    db.prepare('UPDATE accounts SET login = ? WHERE id = ? AND login <> ?').bind(login, id, login),
-    db.prepare(`INSERT INTO sessions (hash, account_id, expires_at)
-       SELECT ?, id, ? FROM accounts WHERE id = ? ON CONFLICT(hash) DO NOTHING`).bind(tokenHash, verifiedAt + 90 * DAY, id),
+  await db.batch([
+    db.prepare(`INSERT INTO accounts (id, login, invite_hash) VALUES (?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET login=excluded.login`).bind(id, login, 'github:' + id),
+    db.prepare('INSERT OR IGNORE INTO sessions VALUES (?, ?, ?)').bind(tokenHash, id, verifiedAt + 90 * DAY),
     db.prepare('DELETE FROM sign_ins WHERE hash = ?').bind(tokenHash)
   ]);
-  if (!signedIn.meta.changes && !await session(db, tokenHash)) {
-    return failure(flow.invite_hash ? 'invalid_invite' : 'invite_required', 403);
-  }
   return json(publicAccount({ id, login }, env));
-}
-
-async function issueInvite(env, account) {
-  if (account.id !== env.OWNER_GITHUB_ID) return failure('owner_required', 403);
-  const code = random(16);
-  const expiresAt = now() + 7 * DAY;
-  await env.DB.prepare('INSERT INTO invites (hash, expires_at) VALUES (?, ?)').bind(await hash(code), expiresAt).run();
-  return json({ code, expiresAt }, 201);
 }
 
 async function getLibrary(request, db, account) {
@@ -210,8 +218,12 @@ async function route(request, env) {
   const method = request.method;
   if (method === 'OPTIONS') return empty(204);
   if (method === 'GET' && path === '/health') return json({ service: 'undertone-accounts' });
-  if (method === 'POST' && path === '/v1/sign-in') return startSignIn(request, env);
-  if (!['/v1/sign-in/poll', '/v1/session', '/v1/invites', '/v1/library'].includes(path)) return failure('not_found', 404);
+  if (method === 'POST' && ['/v1/sign-in', '/v1/login', '/v1/register'].includes(path)) {
+    const key = request.headers.get('CF-Connecting-IP') || 'local';
+    if (env.SIGN_IN_LIMIT && !(await env.SIGN_IN_LIMIT.limit({ key })).success) return failure('try_later', 429);
+    return path === '/v1/sign-in' ? startSignIn(env) : passwordSignIn(request, env, path === '/v1/register');
+  }
+  if (!['/v1/sign-in/poll', '/v1/session', '/v1/library'].includes(path)) return failure('not_found', 404);
   const token = /^Bearer (\w+)$/.exec(request.headers.get('Authorization') || '')?.[1] || '';
   if (!TOKEN.test(token)) return failure('signed_out', 401);
   const tokenHash = await hash(token);
@@ -223,7 +235,6 @@ async function route(request, env) {
     await env.DB.prepare('DELETE FROM sessions WHERE hash = ?').bind(tokenHash).run();
     return empty(204);
   }
-  if (method === 'POST' && path === '/v1/invites') return issueInvite(env, account);
   if (method === 'GET' && path === '/v1/library') return getLibrary(request, env.DB, account);
   if (method === 'PUT' && path === '/v1/library') return putLibrary(request, env.DB, account);
   return failure('not_found', 404);

@@ -12,7 +12,7 @@ if [ ! -f "$package_dir/music/backend.py" ] || [ ! -f "$package_dir/music/monoch
     printf '%s\n' 'Build the Linux app first: python3 scripts/build_linux.py'
     exit 1
 fi
-for dependency in python3 mpv yt-dlp deno openssl ip; do
+for dependency in python3 mpv openssl ip; do
     if ! command -v "$dependency" >/dev/null 2>&1; then
         printf '%s\n' "Install $dependency before using the Linux music engine."
         exit 1
@@ -31,7 +31,7 @@ icon_profile="${XDG_DATA_HOME:-$HOME/.local/share}/personal.undertone.player"
 if [ -r "$icon_profile/app-icon" ]; then
     choice=$(cat "$icon_profile/app-icon")
     case "$choice" in
-        green|blue|amoled|gray)
+        green|blue|amoled|gray|violet|coral|amber|rose|aurora|sunset|ice|lime)
             if [ -f "$icon_profile/launcher-icons/$choice.png" ]; then
                 launcher_icon="$icon_profile/launcher-icons/$choice.png"
             fi

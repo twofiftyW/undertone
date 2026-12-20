@@ -12,6 +12,14 @@ enum Icon {
     Blue,
     Amoled,
     Gray,
+    Violet,
+    Coral,
+    Amber,
+    Rose,
+    Aurora,
+    Sunset,
+    Ice,
+    Lime,
 }
 
 impl Icon {
@@ -21,12 +29,28 @@ impl Icon {
             "blue" => Some(Self::Blue),
             "amoled" => Some(Self::Amoled),
             "gray" => Some(Self::Gray),
+            "violet" => Some(Self::Violet),
+            "coral" => Some(Self::Coral),
+            "amber" => Some(Self::Amber),
+            "rose" => Some(Self::Rose),
+            "aurora" => Some(Self::Aurora),
+            "sunset" => Some(Self::Sunset),
+            "ice" => Some(Self::Ice),
+            "lime" => Some(Self::Lime),
             _ => None,
         }
     }
 
     fn id(self) -> &'static str {
-        match self { Self::Green => "green", Self::Blue => "blue", Self::Amoled => "amoled", Self::Gray => "gray" }
+        match self { Self::Green => "green", Self::Blue => "blue", Self::Amoled => "amoled", Self::Gray => "gray",
+            Self::Violet => "violet",
+            Self::Coral => "coral",
+            Self::Amber => "amber",
+            Self::Rose => "rose",
+            Self::Aurora => "aurora",
+            Self::Sunset => "sunset",
+            Self::Ice => "ice",
+            Self::Lime => "lime" }
     }
 
     fn image(self) -> Image<'static> {
@@ -35,6 +59,14 @@ impl Icon {
             Self::Blue => tauri::include_image!("icons/variants/blue.png"),
             Self::Amoled => tauri::include_image!("icons/variants/amoled.png"),
             Self::Gray => tauri::include_image!("icons/variants/gray.png"),
+            Self::Violet => tauri::include_image!("icons/variants/violet.png"),
+            Self::Coral => tauri::include_image!("icons/variants/coral.png"),
+            Self::Amber => tauri::include_image!("icons/variants/amber.png"),
+            Self::Rose => tauri::include_image!("icons/variants/rose.png"),
+            Self::Aurora => tauri::include_image!("icons/variants/aurora.png"),
+            Self::Sunset => tauri::include_image!("icons/variants/sunset.png"),
+            Self::Ice => tauri::include_image!("icons/variants/ice.png"),
+            Self::Lime => tauri::include_image!("icons/variants/lime.png"),
         }
     }
 
@@ -43,7 +75,15 @@ impl Icon {
         macro_rules! file { ($id:literal) => { include_bytes!(concat!("../icons/variants/", $id, ".ico")) }; }
         #[cfg(target_os = "linux")]
         macro_rules! file { ($id:literal) => { include_bytes!(concat!("../icons/variants/", $id, ".png")) }; }
-        match self { Self::Green => file!("green"), Self::Blue => file!("blue"), Self::Amoled => file!("amoled"), Self::Gray => file!("gray") }
+        match self { Self::Green => file!("green"), Self::Blue => file!("blue"), Self::Amoled => file!("amoled"), Self::Gray => file!("gray"),
+            Self::Violet => file!("violet"),
+            Self::Coral => file!("coral"),
+            Self::Amber => file!("amber"),
+            Self::Rose => file!("rose"),
+            Self::Aurora => file!("aurora"),
+            Self::Sunset => file!("sunset"),
+            Self::Ice => file!("ice"),
+            Self::Lime => file!("lime") }
     }
 }
 
