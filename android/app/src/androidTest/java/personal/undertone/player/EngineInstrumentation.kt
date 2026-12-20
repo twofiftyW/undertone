@@ -43,9 +43,9 @@ class EngineInstrumentation : Instrumentation() {
                     builtins.callAttr("setattr", updates, "fixture_apk", context.cacheDir.resolve("fixture-update.apk").path)
                     builtins.callAttr("exec", """
                         def latest_release(session, current, platform):
-                            return {"version": "0.1.1-beta"}
+                            return {"version": "0.1.1-beta", "size": 1}
 
-                        def download_release(session, offer, destination):
+                        def download_android(session, offer, destination):
                             shutil.copyfile(fixture_apk, destination)
                     """.trimIndent(), updates["__dict__"])
                     val activity = startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

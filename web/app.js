@@ -51,7 +51,16 @@ const view = $("#view");
 const dialog = $("#dialog");
 const lyricsView = createLyricsView({ dialog, openDialog, closeDialog, seekPlayback,
   mediaTime: audio instanceof BrowserPlayer ? () => audio.currentTime : null });
-const lyricsSession = createLyricsSession(createLyricsLoader(query => musicRequest('lyrics', query)), lyricsView, query => musicRequest('lyrics', query));
+const lyricsSession = createLyricsSession(createLyricsLoader(async query => {
+  const result = await musicRequest('lyrics', query);
+  if (query.cacheOnly || !['token', 'invalid'].includes(result?.reason)) return result;
+  try {
+    const geniusHits = await account.geniusHits(query);
+    return await musicRequest('lyrics', { ...query, geniusHits });
+  } catch {
+    return { ...result, reason: 'error' };
+  }
+}), lyricsView, query => musicRequest('lyrics', query));
 let library = emptyLibrary();
 let db;
 let storageReady = false;
@@ -508,7 +517,7 @@ function renderCollection() {
     : list.length ? trackRows(list)
     : downloaded ? empty("download", tr("Keep your music with you."), tr("Download a song, album, or playlist to play it from this device without streaming."), "discover", tr("Find music"))
     : empty(local ? "folder" : "heart", local ? tr("A home for your own music.") : tr("Your favorites start here."), local ? tr("Import MP3, FLAC, WAV, M4A, or other audio your device supports. Originals stay right where they are.") : tr("Tap the heart on anything you love. We’ll keep it here for you."), local ? "import" : "discover", local ? tr("Import") : tr("Explore music"));
-  return `<div class="page-heading"><div class="page-heading-row"><div class="collection-cover ${liked ? "heart-cover" : local ? "folder-cover" : ""}">${collection ? art({ tracks: list }) : icon(liked ? "heart" : local ? "folder" : "music")}</div><div><span class="eyebrow">${local ? tr("ALWAYS WITH YOU") : tr("YOUR COLLECTION")}</span><h1>${h(title)}</h1><p>${h(subtitle)}<br>${countLabel(list.length)}</p></div></div></div><div class="page-toolbar${collection ? ' playlist-toolbar' : ''}"><button class="primary-btn" data-action="play-all" ${!list.some(track => track.source !== "unmatched") ? "disabled" : ""}>${icon("play")}${h(tr("Play all"))}</button>${local ? `<button class="secondary-btn" data-action="import" aria-haspopup="dialog">${icon("import")}${h(tr("Import"))}</button>` : `<button class="secondary-btn" data-action="shuffle-all" ${!list.some(track => track.source !== "unmatched") ? "disabled" : ""}>${icon("shuffle")}${h(tr("Shuffle"))}</button>`}${!local && !downloaded && list.length ? `<button class="secondary-btn" data-action="download-collection">${icon("download")}${h(tr("Download all"))}</button>` : ""}${downloaded ? `<button class="secondary-btn" data-action="download-status">${h(tr("Downloads"))}</button>` : ""}${collection ? `<button class="secondary-btn" data-action="import" aria-haspopup="dialog" data-id="${h(collection.id)}">${icon("import")}${h(tr("Import"))}</button><button class="secondary-btn ${collection.pinnedAt ? "on" : ""}" data-action="pin-playlist" data-id="${h(collection.id)}" aria-pressed="${!!collection.pinnedAt}">${icon("pin")}${collection.pinnedAt ? tr("Unpin") : tr("Pin playlist")}</button><button class="icon-btn" data-action="rename-playlist" aria-label="${h(tr("Rename playlist"))}">${icon("edit")}</button><button class="icon-btn" data-action="delete-playlist" aria-label="${h(tr("Delete playlist"))}">${icon("trash")}</button>` : ""}<select id="sort" aria-label="${h(tr("Sort tracks"))}"><option value="added" ${sort === "added" ? "selected" : ""}>${h(tr("Recently added"))}</option><option value="title" ${sort === "title" ? "selected" : ""}>${h(tr("Song title"))}</option><option value="artist" ${sort === "artist" ? "selected" : ""}>${h(tr("Artist"))}</option></select></div>${results}`;
+  return `<div class="page-heading"><div class="page-heading-row"><div class="collection-cover ${liked ? "heart-cover" : local ? "folder-cover" : ""}">${collection ? art({ tracks: list }) : icon(liked ? "heart" : local ? "folder" : "music")}</div><div><span class="eyebrow">${local ? tr("ALWAYS WITH YOU") : tr("YOUR COLLECTION")}</span><h1>${h(title)}</h1><p>${h(subtitle)}<br>${countLabel(list.length)}</p></div></div></div><div class="page-toolbar${collection ? ' playlist-toolbar' : ''}"><button class="primary-btn" data-action="play-all" ${!list.some(track => track.source !== "unmatched") ? "disabled" : ""}>${icon("play")}${h(tr("Play all"))}</button>${local ? `<button class="secondary-btn" data-action="import" aria-haspopup="dialog">${icon("import")}${h(tr("Import"))}</button>` : `<button class="secondary-btn" data-action="shuffle-all" ${!list.some(track => track.source !== "unmatched") ? "disabled" : ""}>${icon("shuffle")}${h(tr("Shuffle"))}</button>`}${!local && !downloaded && list.length ? `<button class="secondary-btn" data-action="download-collection">${icon("download")}${h(tr("Download all"))}</button>` : ""}${liked && library.liked.length ? `<button class="secondary-btn" data-action="clear-likes" aria-haspopup="dialog">${icon("trash")}${h(tr("Clear likes"))}</button>` : ""}${downloaded ? `<button class="secondary-btn" data-action="download-status">${h(tr("Downloads"))}</button>` : ""}${collection ? `<button class="secondary-btn" data-action="import" aria-haspopup="dialog" data-id="${h(collection.id)}">${icon("import")}${h(tr("Import"))}</button><button class="secondary-btn ${collection.pinnedAt ? "on" : ""}" data-action="pin-playlist" data-id="${h(collection.id)}" aria-pressed="${!!collection.pinnedAt}">${icon("pin")}${collection.pinnedAt ? tr("Unpin") : tr("Pin playlist")}</button><button class="icon-btn" data-action="rename-playlist" aria-label="${h(tr("Rename playlist"))}">${icon("edit")}</button><button class="icon-btn" data-action="delete-playlist" aria-label="${h(tr("Delete playlist"))}">${icon("trash")}</button>` : ""}<select id="sort" aria-label="${h(tr("Sort tracks"))}"><option value="added" ${sort === "added" ? "selected" : ""}>${h(tr("Recently added"))}</option><option value="title" ${sort === "title" ? "selected" : ""}>${h(tr("Song title"))}</option><option value="artist" ${sort === "artist" ? "selected" : ""}>${h(tr("Artist"))}</option></select></div>${results}`;
 }
 
 function renderLibraryPlaylists() {
@@ -1239,7 +1248,7 @@ async function addTrackToPlaylist(playlistId, trackId) {
 }
 
 function about() {
-  const version = updates?.version || "0.1.5 Beta";
+  const version = updates?.version || "0.1.6 Beta";
   openDialog(`${settingsHeader('about')}<div class="about-brand"><img data-app-icon src="${appIconPath()}" width="44" height="44" alt=""><h2>undertone.</h2></div><div class="about-list"><div><strong>${h(tr("Music, with less noise."))}</strong>${h(tr("No app account, ads, or subscription."))}</div><div><strong>${h(tr("Search Monochrome."))}</strong>${h(tr("Songs, artists, albums, and release tracks come from its public Tracks catalog."))}</div><div><strong>${h(tr("Artist mixes."))}</strong>${h(tr("Your listening and likes choose an artist, then mix more of their catalog. This source doesn’t currently provide similar-artist recommendations."))}</div><div><strong>${h(tr("Sound that follows your computer."))}</strong>${h(tr("Undertone has its own volume channel and uses your system’s default output."))}</div><div><strong>${h(tr("Listen offline."))}</strong>${h(tr("Download songs, albums, or playlists. Saved audio is used before an internet stream."))}</div><div><strong>${h(tr("Bring your Spotify library."))}</strong>${h(tr("Import playlists and Liked Songs from account-data JSON/ZIP files or playlist CSVs. Unmatched songs stay visible for review."))}</div><div><strong>${h(tr("Your collection stays yours."))}</strong>${h(tr("Imported files, downloads, and your library stay on this device. Connect your phone and PC to copy them over Wi-Fi."))}</div><div><strong>${h(tr("A few shortcuts."))}</strong>${h(tr("Space to play or pause. / to search. M to mute."))}</div></div><p class="about-version">Undertone ${h(version)} · ${platform === "ios" ? "iOS" : nativeAudio ? "Android" : platform === "windows" ? "Windows" : "Linux"}</p>`, 'settings-about');
 }
 
@@ -1560,14 +1569,14 @@ function navidromeSettings() {
 async function lyricsSettings(returnToSong) {
   const keys = await musicRequest('lyrics', { keyStatus: true });
   openDialog(`${dialogTop(tr('Lyrics settings'))}
-    <p class="dialog-description">${tr('Timed lyrics load automatically from Better Lyrics, QQ and LRCLIB. Genius is the plain text fallback. Your token stays on this device.')}</p>
+    <p class="dialog-description">${tr('Genius song matching is included with your account. You can also use a personal token.')}</p>
     <div class="lyric-timing">
       <label for="lyric-lead">${tr('Lyrics timing')} <output for="lyric-lead"></output></label>
       <input type="range" id="lyric-lead" min="-2" max="2" step="0.05" value="${lyricLead()}">
       <div><span>${tr('Later')}</span><button type="button">${tr('Original timing')}</button><span>${tr('Earlier')}</span></div>
     </div>
     <form id="provider-keys"><label class="dialog-field">${tr('Genius access token')}
-      <input class="dialog-input" name="genius" type="password" maxlength="512" autocomplete="off" placeholder="${tr(keys.genius ? 'Saved' : 'Not connected')}"></label>
+      <input class="dialog-input" name="genius" type="password" maxlength="512" autocomplete="off" placeholder="${tr(keys.genius ? 'Saved' : 'Use account access')}"></label>
       <div class="dialog-buttons"><button class="secondary-btn" type="submit" value="clear">${tr('Clear token')}</button>
       <button class="primary-btn" type="submit">${tr('Save')}</button></div></form>`, 'providers');
   const lead = $('#lyric-lead');
@@ -2239,6 +2248,34 @@ const actions = {
   },
   "remove-local": () => { openDialog(`${dialogTop(tr("Remove this imported copy?"))}<p class="dialog-description">${h(tr("This removes the song from this app, including liked songs and playlists. Your original file stays untouched."))}</p><div class="dialog-buttons"><button class="secondary-btn" data-action="close-dialog">${h(tr("Keep it"))}</button><button class="danger-btn" data-action="confirm-remove-local">${h(tr("Remove copy"))}</button></div>`); },
   "confirm-remove-local": () => removeLocal(pendingTrack),
+  "clear-likes": () => {
+    const selected = new Set(library.liked);
+    if (!selected.size) return;
+    openDialog(`${dialogTop(tr("Clear liked songs?"))}
+      <p class="dialog-description">${h(tr("Remove {count} from Liked Songs on all synced devices? Playlists and downloads will stay.", { count: countLabel(selected.size) }))}</p>
+      <div class="dialog-buttons"><button class="secondary-btn" data-action="close-dialog" autofocus>${h(tr("Cancel"))}</button>
+      <button class="danger-btn" id="confirm-clear-likes">${h(tr("Remove all likes"))}</button></div>`, 'clear-likes');
+    $('#confirm-clear-likes').onclick = async () => {
+      // Only remove the likes shown when the user requested confirmation.
+      const previous = library.liked;
+      const oldTracks = library.tracks;
+      const remaining = previous.filter(id => !selected.has(id));
+      library.tracks = { ...oldTracks };
+      library.liked = remaining;
+      closeDialog();
+      try {
+        await saveLibrary();
+        toast(tr('Liked songs cleared'));
+      } catch {
+        if (library.liked === remaining) {
+          library.liked = previous;
+          for (const id of previous) if (oldTracks[id]) library.tracks[id] ||= oldTracks[id];
+        }
+      }
+      render();
+      updatePlayer();
+    };
+  },
   "delete-playlist": () => { openDialog(`${dialogTop(tr("Delete this playlist?"))}<p class="dialog-description">${h(playlist()?.name)} will be removed. Your music files and liked songs stay in your library.</p><div class="dialog-buttons"><button class="secondary-btn" data-action="close-dialog">${h(tr("Keep it"))}</button><button class="danger-btn" data-action="confirm-delete-playlist">${h(tr("Delete playlist"))}</button></div>`); },
   "confirm-delete-playlist": async () => { const id = playlist()?.id; library.playlists = library.playlists.filter((p) => p.id !== id); await saveLibrary(); closeDialog(); navigate("library"); toast(tr("Playlist deleted")); },
 };

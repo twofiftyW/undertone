@@ -44,6 +44,18 @@ class ProviderTest(unittest.TestCase):
         self.assertIsNone(lyrics.match_song(response['response']['hits'],'Lights','Night Shift'))
         self.assertFalse(self.lookup(saveKeys=True, genius='')['genius'])
 
+    def test_account_genius_search_is_validated_and_cached_without_a_device_token(self):
+        hit = dict(title='Lights', primary_artist={'name': 'Night Shift'}, url='https://genius.com/Night-shift-lights-lyrics')
+        hits = [dict(type='song', result=hit)]
+        with patch('lyrics.request', return_value=(200, b'<div data-lyrics-container="true">Verse</div>')) as req:
+            self.assertEqual(self.lookup(geniusHits=hits)['plainLyrics'], 'Verse')
+            self.assertEqual(self.lookup(cacheOnly=True)['plainLyrics'], 'Verse')
+            req.assert_called_once_with(hit['url'])
+            self.assertFalse((self.root / 'lyrics-keys.json').exists())
+            hit['url'] = 'https://example.com/song-lyrics'
+            self.assertFalse(self.lookup(key='other', geniusHits=hits)['matched'])
+            self.assertEqual(req.call_count, 1)
+
     def test_ttml_offline_and_no_token(self):
         doc = '<tt xmlns="urn:tt"><body dur="1:27.0"><div><p begin="1.5" end="4"><span begin="1.5" end="2">Two</span> <span begin="2" end="4">words</span></p></div></body></tt>'
         with patch('lyrics.request', return_value=(200,json.dumps(dict(ttml=doc)))) as get:

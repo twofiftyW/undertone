@@ -24,7 +24,14 @@ internal class AppUpdates(private val activity: MainActivity) {
         }
         val operation = options.optString("operation")
         val value = options.optString("value")
-        if (operation in setOf("status", "check")) {
+        if (operation == "progress") {
+            val directory = activity.cacheDir
+            val apk = File(directory, "undertone-update.apk")
+            val partial = directory.listFiles()?.firstOrNull { it.name.startsWith("update-") && it.extension == "part" }
+            val progress = JSONObject().put("bytes", partial?.length() ?: apk.length())
+                .put("confirm", callbacks.isNotEmpty())
+            callback(JSONObject().put("data", progress).toString())
+        } else if (operation in setOf("status", "check")) {
             worker.execute {
                 if (operation == "status" && !installing.get()) File(activity.cacheDir, "undertone-update.apk").delete()
                 callback(runCatching { Engine.update(activity, operation, value) }.getOrElse {
@@ -142,7 +149,9 @@ internal class AppUpdates(private val activity: MainActivity) {
         @Suppress("DEPRECATION")
         fun handleResult(context: Context, intent: Intent) {
             val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
-            val callback = callbacks[session] ?: return
+            // Android may recreate the process while waiting for permission.
+            // Always forward the system confirmation even if the WebView is gone.
+            val callback = callbacks[session] ?: { _: String -> }
             when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     val confirmation = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)

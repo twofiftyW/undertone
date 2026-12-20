@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -64,7 +65,7 @@ test('Cloudflare accounts accept free and GitHub sign-ins and protect concurrent
   let identity = 11;
   const miniflare = new Miniflare(convertV4MiniflareOptions({
     modules: true, scriptPath: path('./worker.js'), compatibilityDate: '2026-11-23',
-    d1Databases: { DB: 'test-accounts' }, bindings: { GITHUB_CLIENT_ID: 'test-client', OWNER_GITHUB_ID: '11' },
+    d1Databases: { DB: 'test-accounts' }, bindings: { GENIUS_ACCESS_TOKEN: 'test-secret', GITHUB_CLIENT_ID: 'test-client', OWNER_GITHUB_ID: '11' },
     cf: false,
     outboundService: async request => {
       const url = new URL(request.url);
@@ -78,6 +79,13 @@ test('Cloudflare accounts accept free and GitHub sign-ins and protect concurrent
       if (url.host === 'api.github.com' && url.pathname === '/user') {
         const id = Number(request.headers.get('Authorization').slice(7));
         return Response.json({ id, login: 'account-' + id });
+      }
+      if (url.origin === 'https://api.genius.com' && url.pathname === '/search') {
+        assert.equal(request.headers.get('Authorization'), 'Bearer test-secret');
+        assert.equal(url.searchParams.get('q'), 'Artist + Song');
+        return Response.json({ response: { hits: [{ type: 'song', result: {
+          title: 'Song', primary_artist: { name: 'Artist' }, url: 'https://genius.com/Artist-song-lyrics', extra: 'private'
+        } }] } });
       }
       throw new Error('Unexpected OAuth request');
     }
@@ -120,6 +128,11 @@ test('Cloudflare accounts accept free and GitHub sign-ins and protect concurrent
   assert.equal((await api('/v1/session', {}, member)).status, 200);
   const get = (token, etag) => api('/v1/library', { headers: etag ? { 'If-None-Match': etag } : {} }, token);
   const put = (token, etag, body) => api('/v1/library', { method: 'PUT', headers: { 'If-Match': etag }, body }, token);
+  const search = token => api('/v1/genius', { method: 'POST', body: 'Artist + Song' }, token);
+  assert.equal((await search()).status, 401);
+  const hits = await (await search(member)).json();
+  assert.equal(hits.hits[0].result.title, 'Song');
+  assert.equal(hits.hits[0].result.extra, undefined);
   const blank = await get(owner);
   const initialRevision = blank.headers.get('ETag');
   assert.equal(await blank.text(), '');
@@ -131,6 +144,16 @@ test('Cloudflare accounts accept free and GitHub sign-ins and protect concurrent
   assert.equal(await result.text(), writes[0].ok ? large : small);
   assert.equal((await get(a, result.headers.get('ETag'))).status, 304);
   assert.equal(await (await get(member)).text(), '');
+  const compressed = body => api('/v1/library', {
+    method: 'PUT', headers: { 'If-Match': initialRevision, 'Content-Type': 'application/gzip' }, body
+  }, member);
+  assert.equal((await compressed('broken')).status, 400);
+  const saved = await compressed(gzipSync(large));
+  assert.equal(saved.status, 204);
+  const received = await get(member);
+  assert.equal(received.headers.get('X-Library-Revision'), saved.headers.get('ETag'));
+  assert.equal(await received.text(), large);
+  assert.equal((await compressed(gzipSync(small))).status, 412);
   assert.equal((await api('/v1/session', { method: 'DELETE' }, a)).status, 204);
   assert.equal((await get(a)).status, 401);
   assert.equal((await get(owner)).status, 200);

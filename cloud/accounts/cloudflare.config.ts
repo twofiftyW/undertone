@@ -9,6 +9,7 @@ export default defineConfig({
       DB: bindings.d1({ name: 'undertone-accounts', id: process.env.UNDERTONE_D1_ID || undefined }),
       GITHUB_CLIENT_ID: bindings.text(process.env.UNDERTONE_GITHUB_CLIENT_ID || ''),
       OWNER_GITHUB_ID: bindings.text(process.env.UNDERTONE_OWNER_GITHUB_ID || ''),
+      GENIUS_LIMIT: bindings.rateLimit({ namespace: '17142', simple: { limit: 30, period: 60 } }),
       SIGN_IN_LIMIT: bindings.rateLimit({ namespace: '17141', simple: { limit: 12, period: 60 } })
     },
     triggers: [triggers.scheduled({ schedule: '17 4 * * *' })],
