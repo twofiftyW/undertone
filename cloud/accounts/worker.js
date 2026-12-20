@@ -49,8 +49,46 @@ async function readBody(request, limit) {
   }
 }
 
+function hasHomeServer(row, env) {
+  return !!(env.NAVIDROME && env.NAVIDROME_GATEWAY_KEY && row.id === env.OWNER_GITHUB_ID);
+}
+
 function publicAccount(row, env) {
-  return { id: row.id, login: row.login, owner: row.id === env.OWNER_GITHUB_ID };
+  return { id: row.id, login: row.login, owner: row.id === env.OWNER_GITHUB_ID,
+    ...(hasHomeServer(row, env) ? { navidrome: true } : {}) };
+}
+
+// Build a fresh request to the fixed, private gateway. Never forward a session,
+// a client-selected upstream address, or arbitrary Subsonic commands.
+async function homeMusic(request, env, account, operation) {
+  if (!hasHomeServer(account, env)) return failure('not_found', 404);
+  const input = new URLSearchParams(await readBody(request, 8192));
+  const form = new URLSearchParams({ apiKey: env.NAVIDROME_GATEWAY_KEY });
+  if (operation === 'search3') {
+    form.set('query', (input.get('query') || '').slice(0, 300));
+    form.set('songCount', '60');
+    form.set('albumCount', '0');
+    form.set('artistCount', '0');
+  } else if (operation !== 'ping') {
+    const id = input.get('id') || '';
+    if (!/^[a-zA-Z0-9_-]{1,96}$/.test(id)) return failure('invalid_request', 400);
+    form.set('id', id);
+    if (operation === 'getCoverArt') form.set('size', '480');
+    else form.set('format', 'raw');
+  }
+  const upstream = await env.NAVIDROME.fetch(new Request('http://localhost/rest/' + operation + '.view', {
+    method: 'POST', body: form.toString(), redirect: 'manual',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
+  }));
+  if (upstream.status !== 200) {
+    await upstream.body?.cancel();
+    return failure('unavailable', 503);
+  }
+  const output = new Headers({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+  for (const field of ['content-type', 'content-length']) {
+    if (upstream.headers.has(field)) output.set(field, upstream.headers.get(field));
+  }
+  return new Response(upstream.body, { headers: output });
 }
 
 function session(db, tokenHash) {
@@ -251,13 +289,15 @@ async function route(request, env) {
     if (env.SIGN_IN_LIMIT && !(await env.SIGN_IN_LIMIT.limit({ key })).success) return failure('try_later', 429);
     return path === '/v1/sign-in' ? startSignIn(env) : passwordSignIn(request, env, path === '/v1/register');
   }
-  if (!['/v1/sign-in/poll', '/v1/session', '/v1/library', '/v1/genius'].includes(path)) return failure('not_found', 404);
+  const music = method === 'POST' && /^\/v1\/navidrome\/(ping|stream|download|search3|getCoverArt)$/.exec(path);
+  if (!music && !['/v1/sign-in/poll', '/v1/session', '/v1/library', '/v1/genius'].includes(path)) return failure('not_found', 404);
   const token = /^Bearer (\w+)$/.exec(request.headers.get('Authorization') || '')?.[1] || '';
   if (!TOKEN.test(token)) return failure('signed_out', 401);
   const tokenHash = await hash(token);
   if (method === 'POST' && path === '/v1/sign-in/poll') return pollSignIn(env, tokenHash);
   const account = await session(env.DB, tokenHash);
   if (!account) return failure('signed_out', 401);
+  if (music) return homeMusic(request, env, account, music[1]);
   if (method === 'POST' && path === '/v1/genius') return geniusSearch(request, env, account);
   if (method === 'GET' && path === '/v1/session') return json(publicAccount(account, env));
   if (method === 'DELETE' && path === '/v1/session') {

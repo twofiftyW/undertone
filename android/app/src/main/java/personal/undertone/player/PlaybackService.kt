@@ -262,7 +262,7 @@ class PlaybackService : Service() {
         val source = track.optString("source")
         if (source == "monochrome" && MONOCHROME_ID.matches(id)) {
             // An existing download still goes through the engine's complete-file and format checks.
-            if (!File(filesDir, "downloads/$id.flac").isFile && !File(filesDir, "navidrome.json").isFile) {
+            if (!File(filesDir, "downloads/$id.flac").isFile && !Engine.accountPlayback && !File(filesDir, "navidrome.json").isFile) {
                 if (offlineOnly) return null
                 val access = runCatching { JSONObject(File(cacheDir, "music/playback-session.json").readText()) }.getOrNull()
                 if (access == null || access.optLong("expires") <= System.currentTimeMillis() / 1000)

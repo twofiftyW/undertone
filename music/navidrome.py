@@ -22,24 +22,49 @@ def root():
     return Path(os.environ['UNDERTONE_DOWNLOAD_DIR'])
 
 
-def settings():
+# Only the Android bridge can set this process-local session. Never write it
+# into navidrome.json or send it to a user-configured Subsonic host.
+ACCOUNT_API = 'https://undertone-accounts.skyblock-native-250w.workers.dev/v1/navidrome/'
+_account = None
+
+
+def set_account_session(token):
+    global _account
+    _account = {'session': token} if re.fullmatch('[a-f0-9]{64}', token) else None
+    return _account is not None
+
+
+def manual_settings():
     directory = os.environ.get('UNDERTONE_DOWNLOAD_DIR')
     if not directory:
         return None
     try:
         config = json.loads((root().parent / 'navidrome.json').read_text())
         if config.get('server') and config.get('key'):
-            return config
+            return {'server': config['server'], 'key': config['key']}
     except (OSError, ValueError, AttributeError):
         pass
+
+
+def settings():
+    return manual_settings() or _account
+
+
+def post(config, method, timeout=(3, 5), **params):
+    if 'session' in config:
+        if config is not _account:
+            raise ValueError(CONNECTION)
+        return requests.post(ACCOUNT_API + method, headers={'Authorization': 'Bearer ' + config['session']},
+                             data=params, stream=True, timeout=timeout, allow_redirects=False)
+    return requests.post(config['server'] + '/rest/' + method + '.view',
+                         data=dict(params, apiKey=config['key'], v='1.16.1', c='Undertone', f='json'),
+                         stream=True, timeout=timeout, allow_redirects=False)
 
 
 def call(config, method, **params):
     # Form POST keeps the key out of artwork, stream URLs, queues and logs.
     try:
-        with requests.post(config['server'] + '/rest/' + method + '.view',
-                           data=dict(params, apiKey=config['key'], v='1.16.1', c='Undertone', f='json'),
-                           stream=True, timeout=(3, 5), allow_redirects=False) as response:
+        with post(config, method, **params) as response:
             if response.status_code != 200:
                 raise ValueError(CONNECTION)
             body = bytearray()
@@ -73,7 +98,7 @@ def configure(args):
         call(config, 'ping')
         from lyrics import atomic_write
         atomic_write(path, config)
-    config = settings()
+    config = manual_settings()
     return {'server': config['server'] if config else ''}
 
 
@@ -120,7 +145,8 @@ def audio(config, ident, save=False):
         return existing
     # Stage authenticated audio privately for native seeking and playback. Only
     # explicit downloads go into the offline library. Keep a small playback cache.
-    scope = hashlib.sha256((config['server'] + config['key']).encode()).hexdigest()[:20]
+    identity = config['session'] if 'session' in config else config['server'] + config['key']
+    scope = hashlib.sha256(identity.encode()).hexdigest()[:20]
     cache = root() / '.server-cache' / scope
     cache.mkdir(parents=True, exist_ok=True)
     if not save:
@@ -130,10 +156,7 @@ def audio(config, ident, save=False):
     method = 'download' if save else 'stream'
     partial = None
     try:
-        with requests.post(config['server'] + '/rest/' + method + '.view',
-                           data=dict(apiKey=config['key'], v='1.16.1', c='Undertone', f='json',
-                                     id=ident, format='raw'), stream=True, timeout=(4, 20),
-                           allow_redirects=False) as response:
+        with post(config, method, timeout=(4, 20), id=ident, format='raw') as response:
             if response.status_code != 200:
                 raise ValueError(CONNECTION)
             limit = min(offline.MAX_AUDIO, shutil.disk_usage(directory).free - offline.RESERVE)
@@ -179,9 +202,7 @@ def cover(ident):
     config = settings()
     if not config or not ID.fullmatch(ident):
         return None
-    with requests.post(config['server'] + '/rest/getCoverArt.view',
-                       data=dict(apiKey=config['key'], v='1.16.1', c='Undertone', id=ident, size=480),
-                       timeout=(3, 5), stream=True, allow_redirects=False) as response:
+    with post(config, 'getCoverArt', id=ident, size=480) as response:
         mime = response.headers.get('Content-Type', '').split(';')[0]
         if response.status_code == 200 and mime in ('image/jpeg', 'image/png', 'image/webp'):
             data = response.raw.read(384001)

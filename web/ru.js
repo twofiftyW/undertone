@@ -1,4 +1,7 @@
 export const russian = {
+  "Via account": "Через аккаунт",
+  "Connect through my account": "Подключать через мой аккаунт",
+  "Keep your PC awake and signed in. Turn this off to use a different server.": "Оставьте компьютер включённым и не выходите из системы. Отключите эту опцию, чтобы выбрать другой сервер.",
   "Downloading update · {percent}%": "Загрузка обновления · {percent}%",
   "Update interrupted. Tap Install update to resume.": "Загрузка прервана. Нажмите «Установить обновление», чтобы продолжить.",
   "Clear likes": "Очистить любимое",

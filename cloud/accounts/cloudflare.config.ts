@@ -6,6 +6,9 @@ export default defineConfig({
     entrypoint: './worker.js',
     compatibilityDate: '2026-11-23',
     env: {
+      ...(process.env.UNDERTONE_NAVIDROME_SERVICE_ID ? {
+        NAVIDROME: bindings.vpcService({ id: process.env.UNDERTONE_NAVIDROME_SERVICE_ID })
+      } : {}),
       DB: bindings.d1({ name: 'undertone-accounts', id: process.env.UNDERTONE_D1_ID || undefined }),
       GITHUB_CLIENT_ID: bindings.text(process.env.UNDERTONE_GITHUB_CLIENT_ID || ''),
       OWNER_GITHUB_ID: bindings.text(process.env.UNDERTONE_OWNER_GITHUB_ID || ''),

@@ -259,6 +259,8 @@ class DeviceBridge(private val context: Context, private val callback: (String, 
         }
     }
 
+    @JavascriptInterface fun setAccountPlayback(token: String) = Engine.setAccountPlayback(context, token)
+
     @JavascriptInterface fun appVersion(): String = BuildConfig.VERSION_NAME
     @JavascriptInterface fun setAppIcon(id: String): String = reply { launcherIcons.select(id) }
 
