@@ -8,24 +8,24 @@
   </defs>
   <rect x="1" y="1" width="254" height="254" rx="60" fill="url(#slate)" stroke="url(#rim)" stroke-width="2"/>
   <ellipse cx="123" cy="127" rx="125" ry="116" fill="url(#halo)"/>
-  <rect x="43" y="97.0" width="26" height="70" rx="13" fill="#000" opacity=".8"/>
-  <rect x="43" y="93.0" width="26" height="70" rx="13" fill="url(#tone)" stroke="url(#rim)" stroke-width="1.5"/>
-  <rect x="45" y="94.0" width="22" height="68" rx="11" fill="url(#lens)"/>
-  <path d="M45 106.0q0-12 11-11" fill="none" stroke="#fff" stroke-width="2" opacity=".75" stroke-linecap="round"/>
-  <rect x="79" y="63.0" width="26" height="138" rx="13" fill="#000" opacity=".8"/>
-  <rect x="79" y="59.0" width="26" height="138" rx="13" fill="url(#tone)" stroke="url(#rim)" stroke-width="1.5"/>
-  <rect x="81" y="60.0" width="22" height="136" rx="11" fill="url(#lens)"/>
-  <path d="M81 72.0q0-12 11-11" fill="none" stroke="#fff" stroke-width="2" opacity=".75" stroke-linecap="round"/>
-  <rect x="115" y="90.0" width="26" height="84" rx="13" fill="#000" opacity=".8"/>
-  <rect x="115" y="86.0" width="26" height="84" rx="13" fill="url(#tone)" stroke="url(#rim)" stroke-width="1.5"/>
-  <rect x="117" y="87.0" width="22" height="82" rx="11" fill="url(#lens)"/>
-  <path d="M117 99.0q0-12 11-11" fill="none" stroke="#fff" stroke-width="2" opacity=".75" stroke-linecap="round"/>
-  <rect x="151" y="60.0" width="26" height="144" rx="13" fill="#000" opacity=".8"/>
-  <rect x="151" y="56.0" width="26" height="144" rx="13" fill="url(#tone)" stroke="url(#rim)" stroke-width="1.5"/>
-  <rect x="153" y="57.0" width="22" height="142" rx="11" fill="url(#lens)"/>
-  <path d="M153 69.0q0-12 11-11" fill="none" stroke="#fff" stroke-width="2" opacity=".75" stroke-linecap="round"/>
-  <rect x="187" y="96.0" width="26" height="72" rx="13" fill="#000" opacity=".8"/>
-  <rect x="187" y="92.0" width="26" height="72" rx="13" fill="url(#tone)" stroke="url(#rim)" stroke-width="1.5"/>
-  <rect x="189" y="93.0" width="22" height="70" rx="11" fill="url(#lens)"/>
-  <path d="M189 105.0q0-12 11-11" fill="none" stroke="#fff" stroke-width="2" opacity=".75" stroke-linecap="round"/>
+  <rect x="43" y="103.0" width="26" height="58" rx="13" fill="#000" opacity=".8"/>
+  <rect x="43" y="99.0" width="26" height="58" rx="13" fill="url(#tone)" stroke="url(#rim)" stroke-width="1.5"/>
+  <rect x="45" y="100.0" width="22" height="56" rx="11" fill="url(#lens)"/>
+  <path d="M47 113.0q0-12 11-11" fill="none" stroke="#fff" stroke-width="2" opacity=".75" stroke-linecap="round"/>
+  <rect x="79" y="72.0" width="26" height="120" rx="13" fill="#000" opacity=".8"/>
+  <rect x="79" y="68.0" width="26" height="120" rx="13" fill="url(#tone)" stroke="url(#rim)" stroke-width="1.5"/>
+  <rect x="81" y="69.0" width="22" height="118" rx="11" fill="url(#lens)"/>
+  <path d="M83 82.0q0-12 11-11" fill="none" stroke="#fff" stroke-width="2" opacity=".75" stroke-linecap="round"/>
+  <rect x="115" y="49.0" width="26" height="166" rx="13" fill="#000" opacity=".8"/>
+  <rect x="115" y="45.0" width="26" height="166" rx="13" fill="url(#tone)" stroke="url(#rim)" stroke-width="1.5"/>
+  <rect x="117" y="46.0" width="22" height="164" rx="11" fill="url(#lens)"/>
+  <path d="M119 59.0q0-12 11-11" fill="none" stroke="#fff" stroke-width="2" opacity=".75" stroke-linecap="round"/>
+  <rect x="151" y="81.5" width="26" height="101" rx="13" fill="#000" opacity=".8"/>
+  <rect x="151" y="77.5" width="26" height="101" rx="13" fill="url(#tone)" stroke="url(#rim)" stroke-width="1.5"/>
+  <rect x="153" y="78.5" width="22" height="99" rx="11" fill="url(#lens)"/>
+  <path d="M155 91.5q0-12 11-11" fill="none" stroke="#fff" stroke-width="2" opacity=".75" stroke-linecap="round"/>
+  <rect x="187" y="109.0" width="26" height="46" rx="13" fill="#000" opacity=".8"/>
+  <rect x="187" y="105.0" width="26" height="46" rx="13" fill="url(#tone)" stroke="url(#rim)" stroke-width="1.5"/>
+  <rect x="189" y="106.0" width="22" height="44" rx="11" fill="url(#lens)"/>
+  <path d="M191 119.0q0-12 11-11" fill="none" stroke="#fff" stroke-width="2" opacity=".75" stroke-linecap="round"/>
 </svg>
