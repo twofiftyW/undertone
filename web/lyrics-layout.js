@@ -22,8 +22,6 @@ export function lyricsLayout() {
         <div class="lyrics-feedback">
           <p class="lyrics-status" role="status"></p>
           <button type="button" class="genius-link secondary-btn" data-action="genius" hidden></button>
-          <button type="button" class="lyrics-config secondary-btn" data-action="lyrics-config" hidden>${tr('Lyrics settings')}</button>
-          <button type="button" class="lyrics-load" data-action="lyrics-retry" hidden></button>
         </div>
         <div class="lyrics-footer" hidden><span class="lyrics-credit"></span><button type="button" class="lyrics-follow" hidden></button></div>
         <p class="lyrics-note" role="status" hidden></p>

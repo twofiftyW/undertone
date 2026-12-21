@@ -1616,7 +1616,7 @@ function navidromeSettings() {
 }
 
 
-async function lyricsSettings(returnToSong) {
+async function lyricsSettings() {
   const keys = await musicRequest('lyrics', { keyStatus: true });
   openDialog(`${dialogTop(tr('Lyrics settings'))}
     <p class="dialog-description">${tr('Genius song matching is included with your account. You can also use a personal token.')}</p>
@@ -1648,7 +1648,7 @@ async function lyricsSettings(returnToSong) {
     else if (token) args.genius = token;
     try { await musicRequest('lyrics', args); }
     catch { toast(tr('Could not save credentials.')); return; }
-    if (returnToSong && current) actions.lyrics(); else showAudioOutput();
+    showAudioOutput();
   };
 }
 
@@ -2268,8 +2268,7 @@ const actions = {
   },
   'navidrome-config': navidromeSettings,
   'browse-server': () => { searchName('', 'navidrome'); },
-  'lyrics-config': () => lyricsSettings(lyricsView.isOpen()),
-  'lyrics-retry': () => showTrackLyrics(),
+  'lyrics-config': lyricsSettings,
   "queue-play": (button) => playAt(Number(button.dataset.index)),
   expand: () => { if (current) showTrackLyrics(); else actions.queue(); },
   'reader-toggle': () => {

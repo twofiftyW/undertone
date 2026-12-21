@@ -192,9 +192,43 @@ test('a confirmed miss disables lyrics for this song only, even after the reader
   assert.equal(session.unavailable, false);
   requests[1]({ kind: 'error' });
   await next;
-  assert.equal(session.unavailable, false);
+  assert.equal(session.unavailable, true);
   const instrumental = session.trackChanged({ ...track, id: 'song3' });
   requests[2]({ kind: 'instrumental' });
   await instrumental;
   assert.equal(availability.at(-1), false);
+});
+
+test('failed lookups hide the reader, and reopening retries without changing tracks', async () => {
+  for (const failure of [() => { throw new Error('offline'); },
+    () => ({ reason: 'error', matched: false, geniusURL: 'https://genius.com/search' }),
+    () => ({ reason: 'error' })]) {
+    const enabled = [];
+    let attempts = 0, content;
+    const load = createLyricsLoader(() => ++attempts === 1 ? failure() : { plainLyrics: 'Recovered' });
+    const session = createLyricsSession(load, {
+      show() {}, isOpen: () => true, render(value) { content = value; },
+      availability(value) { enabled.push(value); }
+    });
+    await session.open(track);
+    assert.equal(session.unavailable, true);
+    assert.equal(enabled.at(-1), false);
+    await session.open(track);
+    assert.equal(session.unavailable, false);
+    assert.deepEqual(enabled, [false, true]);
+    assert.equal(content.text, 'Recovered');
+  }
+});
+
+test('a matched Genius page can still be opened when verification is required', async () => {
+  const match = { matched: true, reason: 'page', geniusURL: 'https://genius.com/example-lyrics' };
+  let content;
+  const session = createLyricsSession(createLyricsLoader(() => match), {
+    show() {}, isOpen: () => true, render(value) { content = value; }
+  });
+  await session.open(track);
+  assert.equal(session.unavailable, false);
+  assert.equal(content.geniusURL, match.geniusURL);
+  await session.readGenius(async () => 'Verified words', track);
+  assert.equal(content.text, 'Verified words');
 });
