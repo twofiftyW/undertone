@@ -5,8 +5,6 @@ import { lyricsLayout, showLyricsTrack } from './lyrics-layout.js';
 
 const notices = {
   loading: 'Loading lyrics…',
-  instrumental: 'This track is instrumental.',
-  missing: 'No lyrics found for this recording.',
   error: 'Couldn’t load lyrics. Check your connection and try again.',
 };
 
@@ -157,6 +155,18 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     render({ kind: 'loading' });
   }
 
+  function availability(enabled) {
+    document.querySelector('#lyrics-toggle').disabled = !enabled;
+    if (!isOpen()) return;
+    const button = find('.reader-toggle');
+    button.disabled = !enabled;
+    find('.lyrics-stage').classList.toggle('no-lyrics', !enabled);
+    if (!enabled) {
+      dialog.classList.remove('reading');
+      button.querySelector('span').textContent = tr('Lyrics');
+    }
+  }
+
   function render({ kind, lines: timeline, text, storageFailed, provider, copyright, geniusURL, matched, reason }) {
     if (!isOpen()) return;
     const status = find('.lyrics-status');
@@ -187,11 +197,10 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     find('.lyrics-footer').hidden = !hasLyrics;
     find('.lyrics-credit').textContent = [provider, copyright].filter(Boolean).join(' · ');
     const genius = find('.genius-link');
-    genius.hidden = !geniusURL;
-    find('.lyrics-config').hidden = !['token', 'invalid'].includes(reason) && kind !== 'error';
-    if (geniusURL) {
-      if (reason === 'token') status.textContent = tr('Add a Genius token for automatic song matching, or choose a song manually.');
-      if (reason === 'invalid') status.textContent = tr('Genius rejected this token. Check it in Lyrics settings.');
+    genius.hidden = !geniusURL || !matched;
+    find('.lyrics-config').hidden = kind !== 'error';
+    if (!genius.hidden) {
+      status.hidden = false;
       if (reason === 'page') status.textContent = tr('Continue on Genius to load the lyrics here.');
       genius.dataset.url = geniusURL;
       genius.textContent = tr(matched ? 'Continue with Genius' : 'Search Genius');
@@ -287,5 +296,5 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     }
   }
 
-  return { show, render, highlight, playback, progress, isOpen, close() { if (isOpen()) closeDialog(); } };
+  return { show, render, availability, highlight, playback, progress, isOpen, close() { if (isOpen()) closeDialog(); } };
 }

@@ -173,3 +173,28 @@ test('dark borders leave the cover accent visible, while grayscale and transpare
   assert.equal(coverColors(darkCover([188, 188, 188]))[1], 0);
   assert.equal(coverColors([255, 0, 0, 0]), null);
 });
+
+test('a confirmed miss disables lyrics for this song only, even after the reader closes', async () => {
+  const availability = [], requests = [];
+  let visible = false;
+  const session = createLyricsSession(() => new Promise(resolve => requests.push(resolve)), {
+    show() { visible = true; }, isOpen: () => visible, render() {},
+    availability(value) { availability.push(value); }
+  });
+  const first = session.open(track);
+  visible = false;
+  requests[0]({ kind: 'missing', reason: 'token' });
+  await first;
+  assert.equal(session.unavailable, true);
+  await session.open(track);
+  assert.equal(requests.length, 1);
+  const next = session.trackChanged({ ...track, id: 'song2' });
+  assert.equal(session.unavailable, false);
+  requests[1]({ kind: 'error' });
+  await next;
+  assert.equal(session.unavailable, false);
+  const instrumental = session.trackChanged({ ...track, id: 'song3' });
+  requests[2]({ kind: 'instrumental' });
+  await instrumental;
+  assert.equal(availability.at(-1), false);
+});

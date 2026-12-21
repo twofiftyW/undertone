@@ -11,7 +11,7 @@ from bootstrap import ROOT, TOOLS, environment
 
 if __name__ == "__main__":
     vendor = ROOT / "music/vendor"
-    if not (vendor / "requests").is_dir():
+    if not all((vendor / name).is_dir() for name in ("requests", "mutagen")):
         uv = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
         installer = [uv, "pip", "install", "--python", sys.executable] if Path(uv).is_file() else [sys.executable, "-m", "pip", "install"]
         subprocess.run([*installer, "--target", str(vendor), "-r", str(ROOT / "music/requirements.txt")], check=True)
@@ -30,7 +30,7 @@ if __name__ == "__main__":
     if engine.exists():
         shutil.rmtree(engine)
     engine.mkdir()
-    for name in ("backend.py", "monochrome.py", "navidrome.py", "lyrics.py", "offline.py", "spotify_import.py", "yandex_import.py", "spotify_job.py",
+    for name in ("backend.py", "monochrome.py", "navidrome.py", "lyrics.py", "offline.py", "audio_tags.py", "spotify_import.py", "yandex_import.py", "spotify_job.py",
                  "desktop_spotify.py", "desktop_import_notification.py", "device_sync.py", "updates.py", "requirements.txt"):
         shutil.copy2(ROOT / "music" / name, engine / name)
     shutil.copytree(vendor, engine / "vendor", ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "ytmusicapi", "ytmusicapi-*.dist-info"))

@@ -27,6 +27,45 @@ class EngineInstrumentation : Instrumentation() {
             val results = Bundle()
             try {
                 val context = targetContext
+                if (arguments.getString("cover_only") == "true") {
+                    // Supply a tagged FLAC in the disposable test app's private downloads folder.
+                    val id = "159277913216937984"
+                    val sample = JSONObject().put("id", "monochrome:$id").put("remoteId", id)
+                        .put("source", "monochrome").put("title", "Cover test").put("artist", "Fixture")
+                    val activity = startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    val bridge = PlaybackBridge(context)
+                    try {
+                        // Wait for the fresh profile's sign-out cleanup to stop any old session.
+                        val started = CountDownLatch(1)
+                        runOnMainSync {
+                            val root = activity.findViewById<ViewGroup>(android.R.id.content)
+                            val web = (root.getChildAt(0) as ViewGroup).getChildAt(0) as WebView
+                            fun checkGate() {
+                                web.evaluateJavascript("!!document.querySelector('dialog[open][data-kind=login]')") {
+                                    if (it == "true") started.countDown()
+                                    else if (started.count > 0) web.postDelayed({ checkGate() }, 100)
+                                }
+                            }
+                            checkGate()
+                        }
+                        check(started.await(12, TimeUnit.SECONDS)) { "Use a fresh emulator profile" }
+                        bridge.loadQueue(JSONObject().put("tracks", JSONArray().put(sample)).put("index", 0).put("volume", 0).toString())
+                        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+                        waitFor("Missing media session or notification artwork") { state ->
+                            val notification = manager.activeNotifications.firstOrNull { it.id == 14 }?.notification
+                            @Suppress("DEPRECATION")
+                            val token = notification?.extras?.getParcelable<android.media.session.MediaSession.Token>(
+                                android.app.Notification.EXTRA_MEDIA_SESSION)
+                            val metadata = token?.let { android.media.session.MediaController(context, it).metadata }
+                            val bitmap = metadata?.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART)
+                            state.optBoolean("playing") && notification?.getLargeIcon() != null &&
+                                bitmap != null && bitmap.width in 1..384 && bitmap.height in 1..384
+                        }
+                    } finally { bridge.command("stop", ""); runOnMainSync { activity.finish() } }
+                    results.putString("result", "PASS: embedded artwork in Android media session and notification")
+                    finish(Activity.RESULT_OK, results)
+                    return@Thread
+                }
                 if (arguments.getString("jobs_only") == "true") {
                     val activity = startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     try { checkBackgroundJobs(activity) }

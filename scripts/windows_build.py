@@ -44,7 +44,7 @@ def package(runtime, vendor):
         music = folder / "music"
         music.mkdir(parents=True)
         shutil.copy2(release, folder / "Undertone.exe")
-        for name in ("backend.py", "monochrome.py", "navidrome.py", "lyrics.py", "offline.py", "spotify_import.py", "yandex_import.py", "spotify_job.py",
+        for name in ("backend.py", "monochrome.py", "navidrome.py", "lyrics.py", "offline.py", "audio_tags.py", "spotify_import.py", "yandex_import.py", "spotify_job.py",
                      "desktop_spotify.py", "desktop_import_notification.py", "device_sync.py", "updates.py"):
             shutil.copy2(ROOT / "music" / name, music / name)
         shutil.copytree(runtime, music / "python")

@@ -9,7 +9,8 @@ import sys
 import threading
 
 # The bundled Windows interpreter doesn't add the script directory to sys.path.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+engine_directory = Path(__file__).resolve().parent
+sys.path[:0] = [str(engine_directory / 'vendor'), str(engine_directory)]
 import spotify_job
 
 COMMANDS = {'spotify_job_start', 'spotify_job_status', 'spotify_job_results', 'spotify_job_ack',

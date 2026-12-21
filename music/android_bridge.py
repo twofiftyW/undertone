@@ -57,6 +57,25 @@ def dispatch(operation, args):
         if entry:
             Path(entry['nativePath']).unlink(missing_ok=True)
         return True
+    if operation == 'notification_art':
+        import base64
+        import audio_tags
+        import navidrome
+        track = args['track']
+        source = track.get('source')
+        ident = str(track.get('remoteId') or '')
+        file = dispatch('offline_file', {'id': ident, 'source': source})
+        if source == 'local' and device_sync.LOCAL_NAME.fullmatch(str(track.get('fileId') or '')):
+            file = {'nativePath': ROOT / 'audio' / track['fileId']}
+        if file:
+            data = audio_tags.embedded_picture(file['nativePath'])
+            if data:
+                return {'image': base64.b64encode(data).decode('ascii')}
+        if source == 'navidrome':
+            uri = navidrome.cover(ident)
+            return {'image': uri.split(',', 1)[1] if uri else ''}
+        image = audio_tags.artwork(track, None)
+        return {'image': base64.b64encode(image[1]).decode('ascii') if image else ''}
     if operation == 'resolve_track':
         track = args['track']
         if track.get('source') not in ('local', 'monochrome', 'youtube', 'navidrome'):
