@@ -98,10 +98,11 @@ export function createLyricsLoader(fetchLyrics) {
       const request = Promise.resolve().then(() => fetchLyrics({ ...query, key, cacheOnly, refreshSync })).then(record => {
         if (!record) return cacheOnly ? null : { kind: 'missing' };
         const content = lyricContent(record);
-        if (record.geniusURL && content.kind === 'missing') {
-          content.geniusURL = record.geniusURL;
-          content.matched = record.matched;
-          content.reason = record.reason;
+        if (content.kind === 'missing') {
+          if (record.geniusURL && record.matched) {
+            content.geniusURL = record.geniusURL;
+            content.matched = true;
+          }
           if (record.reason === 'error') content.kind = 'error';
         }
         if (record.provider) content.provider = record.provider;
@@ -120,7 +121,8 @@ export function createLyricsLoader(fetchLyrics) {
 // supersedes outstanding responses without interrupting the audio player.
 export function createLyricsSession(load, view, saveText) {
   const confirmed = new Map();
-  let trackKey = '', request = 0, lines = null, position = 0, unavailable = false;
+  let trackKey = '', request = 0, lines = null, position = 0;
+  let absence = '';
 
   let sampleTime = 0;
   function sync(seconds, sampled = performance.now()) {
@@ -131,15 +133,20 @@ export function createLyricsSession(load, view, saveText) {
 
   async function open(track) {
     const ticket = ++request;
-    trackKey = lyricsKey(track);
+    const key = lyricsKey(track);
+    if (trackKey !== key) absence = '';
+    trackKey = key;
     lines = null;
     view.show(track);
     let result;
-    try { result = unavailable ? { kind: 'missing' } : confirmed.get(trackKey) || await load(track); }
-    catch { result = { kind: 'error' }; }
+    // A provider failure should look like a miss, but reopening the player can retry it.
+    try {
+      result = absence && absence !== 'error' ? { kind: absence } : confirmed.get(trackKey) || await load(track);
+    } catch { result = { kind: 'error' }; }
     if (ticket !== request) return;
-    unavailable = result.kind === 'instrumental' || (result.kind === 'missing' && !result.matched);
-    view.availability?.(!unavailable);
+    const hasWords = result.kind === 'timed' || result.kind === 'plain';
+    absence = hasWords || (result.matched && result.geniusURL) ? '' : result.kind;
+    view.availability?.(!absence);
     if (!view.isOpen()) return;
     view.render(result);
     if (result.refreshSync && globalThis.navigator?.onLine !== false) {
@@ -175,7 +182,7 @@ export function createLyricsSession(load, view, saveText) {
     const key = lyricsKey(track);
     if (key === trackKey) return;
     trackKey = key;
-    unavailable = false;
+    absence = '';
     view.availability?.(!!track);
     lines = null;
     position = 0;
@@ -186,5 +193,5 @@ export function createLyricsSession(load, view, saveText) {
     view.close();
   }
 
-  return { open, readGenius, trackChanged, sync, get unavailable() { return unavailable; }, get position() { return position; } };
+  return { open, readGenius, trackChanged, sync, get unavailable() { return !!absence; }, get position() { return position; } };
 }
