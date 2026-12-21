@@ -11,6 +11,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -118,6 +121,9 @@ class PlaybackService : Service() {
     private var playedAt = 0L
     private var handoffs = 0
     private var duck = 1f
+    private var cover: Bitmap? = null
+    private val artworkWorker = Executors.newSingleThreadExecutor()
+    private var artworkTask: java.util.concurrent.Future<*>? = null
     private val workers = Executors.newFixedThreadPool(2)
     private val handler = Handler(Looper.getMainLooper())
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
@@ -191,6 +197,7 @@ class PlaybackService : Service() {
                             repeat = payload.optString("repeat", "off")
                             bands = payload.optJSONArray("bands")
                             volume = payload.optDouble("volume", 0.8).toFloat().coerceIn(0f, 1f)
+                            cover = null
                             startForeground(NOTIFICATION, notification())
                             loadTrack()
                         } else if (payload.optString("session", "") == sessionId) {
@@ -253,7 +260,9 @@ class PlaybackService : Service() {
         error = ""
         serial++
         playedAt = 0
+        cover = null
         metadata()
+        loadCover(tracks.getJSONObject(index), serial)
         publishQueue()
     }
 
@@ -384,7 +393,42 @@ class PlaybackService : Service() {
 
     private fun metadata() {
         val track = tracks.optJSONObject(index) ?: return
-        session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, track.optString("title", "Untitled")).putString(MediaMetadata.METADATA_KEY_ARTIST, track.optString("artist", "")).putLong(MediaMetadata.METADATA_KEY_DURATION, (track.optDouble("duration", 0.0) * 1000).toLong()).build())
+        val builder = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, track.optString("title", "Untitled"))
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, track.optString("artist", ""))
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, track.optJSONObject("album")?.optString("title").orEmpty())
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, (track.optDouble("duration", 0.0) * 1000).toLong())
+        cover?.let {
+            builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
+            builder.putBitmap(MediaMetadata.METADATA_KEY_ART, it)
+            builder.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, it)
+        }
+        session.setMetadata(builder.build())
+    }
+
+    private fun loadCover(track: JSONObject, ticket: Int) {
+        artworkTask?.cancel(true)
+        artworkTask = artworkWorker.submit {
+            val artwork = runCatching {
+                val response = Engine.call(applicationContext, "notification_art", JSONObject().put("track", track))
+                val bytes = Base64.decode(response.getString("image"), Base64.DEFAULT)
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                val edge = maxOf(options.outWidth, options.outHeight)
+                if (edge !in 1..16384) return@submit
+                while (edge / options.inSampleSize.coerceAtLeast(1) > 384) {
+                    options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
+                }
+                options.inJustDecodeBounds = false
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            }.getOrNull() ?: return@submit
+            handler.post {
+                if (serial != ticket || activeLoad == null) return@post
+                cover = artwork
+                metadata()
+                refresh()
+            }
+        }
     }
 
     private fun notePlaylist() {
@@ -478,7 +522,7 @@ class PlaybackService : Service() {
         val localized = createConfigurationContext(locale)
         fun action(action: String) = PendingIntent.getService(this, action.hashCode(), Intent(this, PlaybackService::class.java).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat_music).setContentTitle(track?.optString("title") ?: getString(R.string.app_name)).setContentText(track?.optString("artist") ?: "").setContentIntent(open).setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true).setOngoing(isPlaying()).addAction(Notification.Action.Builder(android.R.drawable.ic_media_previous, localized.getString(R.string.playback_previous), action("previous")).build()).addAction(Notification.Action.Builder(if (isPlaying()) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, localized.getString(if (isPlaying()) R.string.playback_pause else R.string.playback_play), action("toggle")).build()).addAction(Notification.Action.Builder(android.R.drawable.ic_media_next, localized.getString(R.string.playback_next), action("next")).build()).setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2)).build()
+        return Notification.Builder(this, CHANNEL).setLargeIcon(cover).setSmallIcon(R.drawable.ic_stat_music).setContentTitle(track?.optString("title") ?: getString(R.string.app_name)).setContentText(track?.optString("artist") ?: "").setContentIntent(open).setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true).setOngoing(isPlaying()).addAction(Notification.Action.Builder(android.R.drawable.ic_media_previous, localized.getString(R.string.playback_previous), action("previous")).build()).addAction(Notification.Action.Builder(if (isPlaying()) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, localized.getString(if (isPlaying()) R.string.playback_pause else R.string.playback_play), action("toggle")).build()).addAction(Notification.Action.Builder(android.R.drawable.ic_media_next, localized.getString(R.string.playback_next), action("next")).build()).setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2)).build()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -487,6 +531,7 @@ class PlaybackService : Service() {
         clearNext()
         meter.release()
         equalizer.release()
+        artworkWorker.shutdownNow()
         workers.shutdownNow()
         handler.removeCallbacksAndMessages(null)
         player?.release()

@@ -776,8 +776,8 @@ function updatePlayer() {
   $("#now-artist").disabled = !current?.artists?.some(a => a.id);
   $("#now-art").innerHTML = current ? art(current, false) : icon("disc");
   $("#now-like").disabled = !current;
-  $("#lyrics-toggle").disabled = !current;
   lyricsSession.trackChanged(current);
+  $("#lyrics-toggle").disabled = !current || lyricsSession.unavailable;
   updateServerCover();
   $("#now-like").classList.toggle("liked", !!current && isLiked(current.id));
   $("#now-like").setAttribute("aria-label", current && isLiked(current.id) ? tr("Unlike current song") : tr("Like current song"));
@@ -788,8 +788,27 @@ function updatePlayer() {
   renderQueue();
 }
 
+function collectionId() {
+  return playlist()?.id || (['liked', 'downloads', 'local'].includes(page) ? '@' + page : null);
+}
+
+function updateStageSource() {
+  const tag = $('.album-tag');
+  const id = current?.playlistId;
+  const list = id && library.playlists.find(item => item.id === id);
+  const preset = { '@liked': ['heart', 'Liked songs'], '@local': ['music', 'Local files'],
+    '@downloads': ['download', 'Downloads'] }[id];
+  const name = list?.name || (preset && tr(preset[1])) || current?.album?.title;
+  tag.hidden = !name;
+  if (!name) { tag.replaceChildren(); return; }
+  const cover = list ? playlistCover(list.trackIds) : icon(preset?.[0] || 'disc');
+  tag.innerHTML = `<span class="source-art">${cover}</span><span dir="auto">${h(name)}</span>`;
+}
+
 function updateStage() {
   if (!lyricsView.isOpen()) return;
+  updateStageSource();
+  updateVolume();
   const like = $('.stage-like');
   like.classList.toggle('liked', isLiked(current?.id));
   like.setAttribute('aria-pressed', isLiked(current?.id));
@@ -813,6 +832,12 @@ function updateStage() {
 function showTrackLyrics() {
   if (!current) return;
   const opened = lyricsSession.open(current);
+  const volume = $('.stage-volume input');
+  volume.oninput = () => {
+    $('#volume').value = volume.value;
+    $('#volume').dispatchEvent(new Event('input'));
+  };
+  volume.onchange = () => $('#volume').dispatchEvent(new Event('change'));
   if (current.source === 'navidrome' && serverCoverId === current.remoteId && serverArtwork)
     showLyricsTrack(dialog, { ...current, artwork: serverArtwork });
   updateStage();
@@ -1248,7 +1273,7 @@ async function addTrackToPlaylist(playlistId, trackId) {
 }
 
 function about() {
-  const version = updates?.version || "0.1.6.1 Beta";
+  const version = updates?.version || "0.1.7 Beta";
   openDialog(`${settingsHeader('about')}<div class="about-brand"><img data-app-icon src="${appIconPath()}" width="44" height="44" alt=""><h2>undertone.</h2></div><div class="about-list"><div><strong>${h(tr("Music, with less noise."))}</strong>${h(tr("No app account, ads, or subscription."))}</div><div><strong>${h(tr("Search Monochrome."))}</strong>${h(tr("Songs, artists, albums, and release tracks come from its public Tracks catalog."))}</div><div><strong>${h(tr("Artist mixes."))}</strong>${h(tr("Your listening and likes choose an artist, then mix more of their catalog. This source doesn’t currently provide similar-artist recommendations."))}</div><div><strong>${h(tr("Sound that follows your computer."))}</strong>${h(tr("Undertone has its own volume channel and uses your system’s default output."))}</div><div><strong>${h(tr("Listen offline."))}</strong>${h(tr("Download songs, albums, or playlists. Saved audio is used before an internet stream."))}</div><div><strong>${h(tr("Bring your Spotify library."))}</strong>${h(tr("Import playlists and Liked Songs from account-data JSON/ZIP files or playlist CSVs. Unmatched songs stay visible for review."))}</div><div><strong>${h(tr("Your collection stays yours."))}</strong>${h(tr("Imported files, downloads, and your library stay on this device. Connect your phone and PC to copy them over Wi-Fi."))}</div><div><strong>${h(tr("A few shortcuts."))}</strong>${h(tr("Space to play or pause. / to search. M to mute."))}</div></div><p class="about-version">Undertone ${h(version)} · ${platform === "ios" ? "iOS" : nativeAudio ? "Android" : platform === "windows" ? "Windows" : "Linux"}</p>`, 'settings-about');
 }
 
@@ -2018,7 +2043,7 @@ async function playSelection(button) {
   const playable = await playableRecording(track);
   if (!playable) return;
   const queue = list.map(item => item.id === track.id ? playable : item);
-  return playAt(Math.max(0, index), index < 0 ? [playable] : queue, false, playlist()?.id || null);
+  return playAt(Math.max(0, index), index < 0 ? [playable] : queue, false, collectionId());
 }
 
 const link = deviceLink({ native, android: mobileApp, platform, openDialog,
@@ -2134,6 +2159,16 @@ const actions = {
   "artist-about": () => { const a = currentArtist(); if (a) openDialog(`${dialogTop(a.name)}<p class="dialog-description artist-biography">${h(a.description || tr("No biography is available for this artist."))}</p><p class="about-version">${h(tr("Artist information from Monochrome"))}</p>`); },
   "artist-radio": () => startRadio(currentArtist()?.tracks?.[0]),
   "track-radio": () => { const t = getTrack(pendingTrack); closeDialog(); return startRadio(t); },
+  "stage-track": () => {
+    closeDialog();
+    if (current.album?.id) navigate('album:' + current.album.id);
+    else searchName(current.title, current.source === 'navidrome' && server ? 'navidrome' : 'songs');
+  },
+  "stage-artist": button => {
+    closeDialog();
+    if (button.dataset.id) navigate('artist:' + button.dataset.id);
+    else searchName(button.textContent, current.source === 'navidrome' && server ? 'navidrome' : 'artists');
+  },
   "current-artist": () => { const a = current?.artists?.find(a => a.id); if (a) navigate(`artist:${a.id}`); },
   "menu-artist": () => { const a = getTrack(pendingTrack)?.artists?.find(a => a.id); closeDialog(); if (a) navigate(`artist:${a.id}`); },
   "menu-album": () => { const a = getTrack(pendingTrack)?.album; closeDialog(); if (a?.id) navigate(`album:${a.id}`); },
@@ -2200,8 +2235,8 @@ const actions = {
   retry: () => loadCatalog(true),
   refresh: () => loadCatalog(true),
   play: playSelection,
-  "play-all": () => playAt(0, collectionTracks(), false, playlist()?.id || null),
-  "shuffle-all": () => { shuffle = true; updateModes(); const list = collectionTracks(); playAt(Math.floor(Math.random() * list.length), list, false, playlist()?.id || null); },
+  "play-all": () => playAt(0, collectionTracks(), false, collectionId()),
+  "shuffle-all": () => { shuffle = true; updateModes(); const list = collectionTracks(); playAt(Math.floor(Math.random() * list.length), list, false, collectionId()); },
   "play-discovery": () => { if (remoteTracks.length && remoteStatus === "ready") playAt(0, remoteTracks); else toast(remoteStatus === "loading" ? tr("Finding some music for you…") : tr("Try refreshing discovery, or import your own music.")); },
   "play-pause": togglePlayback,
   previous: () => step(-1),
@@ -2218,7 +2253,7 @@ const actions = {
   mute: () => { audio.muted = !audio.muted; updateVolume(); if (nativeAudio) nativeAudio.command("volume", String(audio.muted ? 0 : audio.volume)); },
   queue: () => { const open = $("#queue-panel").classList.toggle("hidden") === false; $("#queue-toggle").classList.toggle("on", open); $("#queue-toggle").setAttribute("aria-expanded", open); renderQueue(); },
   lyrics: () => {
-    if (!current) return;
+    if (!current || lyricsSession.unavailable) return;
     showTrackLyrics();
     dialog.classList.add('reading');
     $('.reader-toggle span').textContent = tr('Now playing');
@@ -2238,6 +2273,7 @@ const actions = {
   "queue-play": (button) => playAt(Number(button.dataset.index)),
   expand: () => { if (current) showTrackLyrics(); else actions.queue(); },
   'reader-toggle': () => {
+    if (lyricsSession.unavailable) return;
     const reading = dialog.classList.toggle('reading');
     $('.reader-toggle span').textContent = tr(reading ? 'Now playing' : 'Lyrics');
   },
@@ -2326,6 +2362,14 @@ function updateVolume() {
   $("#mute").innerHTML = icon(audio.muted || audio.volume === 0 ? "mute" : "volume");
   $("#mute").setAttribute("aria-label", audio.muted ? tr("Unmute") : tr("Mute"));
   setRange($("#volume"));
+  if (lyricsView.isOpen()) {
+    const input = $('.stage-volume input');
+    input.value = $('#volume').value;
+    setRange(input);
+    const mute = $('.stage-volume button');
+    mute.innerHTML = $('#mute').innerHTML;
+    mute.setAttribute('aria-label', $('#mute').getAttribute('aria-label'));
+  }
 }
 
 document.addEventListener("click", async (event) => {

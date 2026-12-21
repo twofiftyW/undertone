@@ -1,6 +1,6 @@
 # Undertone
 
-A personal music player for Linux, Windows, and Android. **Undertone 0.1.6.1 Beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64.
+A personal music player for Linux, Windows, and Android. **Undertone 0.1.7 Beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64.
 
 Songs, artists, albums, and release tracks use Monochrome. Linux playback uses mpv with its own **Undertone** mixer identity, so another mpv application’s saved mute/volume settings do not silence this app. The app follows your system’s default output. Only one Undertone instance runs in a desktop session.
 
@@ -8,7 +8,7 @@ Songs, artists, albums, and release tracks use Monochrome. Linux playback uses m
 
 - **Linux:** Extract the `linux-x86_64.tar.gz` archive, then run `./install-linux.sh` from its `linux` folder. Open Undertone Beta from your app launcher. In a source checkout, `./run.sh` opens the packaged Linux build.
 - **Windows:** Extract the entire `windows-x64.zip` archive and run `Undertone.exe` inside the Undertone folder. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is required. Python and the music engine are included.
-- **Android:** Install Undertone 0.1.6.1 Beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
+- **Android:** Install Undertone 0.1.7 Beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
 
 Large collections keep their full scroll range on all three platforms. The app renders the visible tracks and nearby rows as you scroll.
 
@@ -42,6 +42,8 @@ Open **Settings → Updates** to check the public GitHub release feed. Linux, Wi
 - **Remove download** removes only the saved copy, leaving the song in your library and playlists.
 
 Monochrome can ask you to complete its playback check before streaming or downloading. The short-lived session stays in the device cache. Playback checks for a complete local copy before resolving an internet stream, including after an app restart. Completed files play directly from the device. Partially downloaded files are never listed as available offline. Transfers use validated byte ranges to continue when the provider closes a connection early; the final filename appears only after all expected bytes have arrived.
+
+New downloads fill in missing title, artist, album and available JPEG or PNG cover art without re-encoding audio. Existing tags take priority. FLAC, M4A, MP3, WAV, Ogg Vorbis and Opus support tagging. WebM passes through unchanged.
 
 Downloads support Monochrome and connected Navidrome recordings. Imported audio files and previous downloads stay local.
 
@@ -100,7 +102,7 @@ The player starts buffering the next stream with about twenty seconds left. **Ne
 
 Choose **Lyrics** in the player to open the full-screen lyrics view. The current line follows playback. Select a line to jump to that part of the song, or scroll to read ahead and choose **Back to current line** to follow along again. Songs with plain lyrics keep their original verses and line breaks.
 
-Tap the artwork to expand Now playing. The song cover supplies the colors. On phones, use Lyrics to switch between artwork and lyrics. The visualizer reflects live output. Android requires audio permission for the Visualizer effect. Tap to enable it for the player session. Undertone does not record microphone audio.
+Tap the artwork to expand the player. The playlist badge follows the queue. Select the track title to open its album or an artist to open their page. Tracks without catalog links use search. Windows and Linux also have a volume slider here. The song cover supplies the colors. On phones, use Lyrics to switch between artwork and lyrics. The visualizer reflects live output. Android requires audio permission for the Visualizer effect. Tap to enable it for the player session. Undertone does not record microphone audio.
 
 Open **Settings → Playback** for a five-band equalizer, presets, or a custom curve. Android maps the curve to the hardware bands provided by the device.
 
@@ -110,7 +112,7 @@ Animations follow the display callbacks supplied by the system WebView. The refr
 
 Timed lyrics use Better Lyrics (TTML), then QQ via Better Lyrics, then LRCLIB. The player highlights syllables or words when timestamps are available and follows whole lines for LRC. Open Lyrics while online to cache successful results locally for offline playback. Existing saved lyrics stay readable.
 
-When timed providers miss, signed-in users get Genius song matching automatically. The account service sends the artist and title to Genius and returns song metadata. Undertone loads the matching page for plain lyrics. Choose **Continue with Genius** for verification or **Search Genius** to pick a recording. You can override matching with a personal token in **Playback → Lyrics settings**. Personal tokens stay on the device.
+When timed providers miss, signed-in users get Genius song matching automatically. The account service sends the artist and title to Genius and returns song metadata. Undertone loads the matching page for plain lyrics. Choose **Continue with Genius** if a matched song needs verification. If no lyrics match, the player returns to artwork and disables **Lyrics** for that track. A connection error still allows a retry. You can override matching with a personal token in **Playback → Lyrics settings**. Personal tokens stay on the device.
 
 Android automatically connects to an account-linked home server on sign-in or when you reopen the app. **Settings → Playback → Navidrome → Connect through my account** turns this off on the phone. The PC must be online and signed in. Signing out clears automatic access. A manually connected server takes priority and stays on its device.
 
@@ -160,6 +162,6 @@ To build the Android release, run `python3 scripts/android_setup.py` once. Set `
 
 ## Build Windows
 
-On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.1.6-beta.1-windows-x64.zip`.
+On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.1.7-beta-windows-x64.zip`.
 
 The expected Android signing certificate SHA-256 is `ea5712d23e62568ceb43333a670275ed50777187fc7c52ce89ad4b8a516b2dfb`. The build helper also reads the original keystore from `.private/android-signing.p12` and the password from `.private/android-signing-password`. Git ignores the `.private` directory. Restrict access to it to the Windows account or Unix user that signs the release. User libraries and downloaded music are stored separately from the app.

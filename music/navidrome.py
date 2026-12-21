@@ -138,7 +138,7 @@ def match(config, track):
             return song
 
 
-def audio(config, ident, save=False):
+def audio(config, ident, save=False, metadata=None):
     if not ID.fullmatch(ident):
         raise ValueError('Invalid Navidrome track.')
     if existing := offline.find_download(root(), ident, 'navidrome'):
@@ -178,6 +178,12 @@ def audio(config, ident, save=False):
             if not ext:
                 raise ValueError('Unsupported Navidrome audio format.')
             dest = directory / ('nav-' + ident + '.' + ext)
+            if save and metadata:
+                from audio_tags import embed
+                embed(partial, metadata, lambda: cover(ident, config))
+                size = partial.stat().st_size
+                if size > limit:
+                    raise ValueError('Not enough space or track too large.')
             partial.replace(dest)
         if not save:
             # Concurrent playback and preloading can both finish in this directory.
@@ -198,8 +204,8 @@ def audio(config, ident, save=False):
             partial.unlink(missing_ok=True)
 
 
-def cover(ident):
-    config = settings()
+def cover(ident, config=None):
+    config = config or settings()
     if not config or not ID.fullmatch(ident):
         return None
     with post(config, 'getCoverArt', id=ident, size=480) as response:

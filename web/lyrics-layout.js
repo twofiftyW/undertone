@@ -9,9 +9,12 @@ export function lyricsLayout() {
       <h2 class="lyrics-heading" id="dialog-title">${icon('lyrics')}${tr('Lyrics')}</h2>
       <button type="button" class="lyrics-close" data-action="close-dialog" aria-label="${tr('Close dialog')}" autofocus>${icon('close')}</button>
       <div class="lyrics-recording">
-        <div class="album-stage"><span class="album-tag">${icon('disc')}${tr('Now playing')}</span>
+        <div class="album-stage"><span class="album-tag" hidden></span>
         <div class="lyrics-cover" aria-hidden="true"><span class="missing-cover">${icon('music')}</span><img alt="" hidden></div></div>
-        <div class="lyrics-metadata"><h3 class="lyrics-title" dir="auto"></h3><p class="lyrics-artist" dir="auto"></p>
+        <div class="lyrics-metadata">
+          <span class="reader-art" aria-hidden="true">${icon('music')}<img alt="" hidden></span>
+          <button type="button" class="lyrics-title" data-action="stage-track" dir="auto"></button>
+          <div class="lyrics-artist" dir="auto"></div>
           <button type="button" class="icon-btn stage-like" data-action="like-current" aria-label="${tr('Like current song')}">${icon('heart')}</button></div>
       </div>
       <div class="lyrics-reader">
@@ -37,6 +40,10 @@ export function lyricsLayout() {
           <button type="button" class="lyrics-next" data-action="next" aria-label="${tr('Next track')}">${icon('next')}</button>
           <button type="button" data-action="repeat" aria-label="${tr('Repeat off')}">${icon('repeat')}</button>
         </div>
+        <div class="stage-volume">
+          <button type="button" data-action="mute" aria-label="${tr('Mute')}">${icon('volume')}</button>
+          <input type="range" min="0" max="100" aria-label="${tr('Volume')}">
+        </div>
         <button type="button" class="reader-toggle" data-action="reader-toggle">${icon('lyrics')}<span>${tr('Lyrics')}</span></button>
       </div>
       <div class="stage-cards">
@@ -50,10 +57,29 @@ export function lyricsLayout() {
 
 export function showLyricsTrack(dialog, track) {
   dialog.querySelector('.lyrics-title').textContent = track.title;
-  dialog.querySelector('.lyrics-artist').textContent = track.artist || '';
+  const credits = dialog.querySelector('.lyrics-artist');
+  credits.replaceChildren();
+  const artists = track.artists?.length ? track.artists : [{ name: track.artist }];
+  for (const artist of artists) {
+    if (!artist.name) continue;
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.dataset.action = 'stage-artist';
+    link.dataset.id = artist.id || '';
+    link.textContent = artist.name;
+    if (credits.childNodes.length) credits.append(', ');
+    credits.append(link);
+  }
   const artwork = track.artwork || track.album?.artwork || '';
   const previous = dialog.querySelector('.lyrics-cover img');
   if (previous.getAttribute('src') === artwork) return;
+  const thumb = dialog.querySelector('.reader-art img');
+  thumb.hidden = true;
+  thumb.removeAttribute('src');
+  if (artwork) {
+    thumb.onload = () => { thumb.hidden = false; };
+    thumb.src = artwork;
+  }
   const backdrop = dialog.querySelector('.lyrics-backdrop');
   const blurred = backdrop.querySelector('img');
   blurred.hidden = true;

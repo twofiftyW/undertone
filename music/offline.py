@@ -1,5 +1,6 @@
 """Download a selected recording with verified ranges and an atomic final rename."""
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -8,6 +9,7 @@ import time
 import uuid
 import requests
 import monochrome
+import audio_tags
 
 MAX_AUDIO = 512 * 1024 * 1024
 RESERVE = 40 * 1024 * 1024
@@ -67,13 +69,23 @@ def find_download(root, ident, source):
     return None
 
 
-def download(ident, source='monochrome'):
+@lru_cache(maxsize=32)
+def album_tracks(album_id):
+    album = monochrome.album(album_id)
+    if album['id'] != album_id:
+        return {}
+    return {track['remoteId']: album['title'] for track in album['tracks']}
+
+
+def download(ident, source='monochrome', metadata=None):
+    if metadata is None and (directory := os.environ.get('UNDERTONE_DOWNLOAD_DIR')):
+        metadata = audio_tags.saved_tracks(Path(directory).parent).get(f'{source}:{ident}')
     if source == 'navidrome':
         import navidrome
         config = navidrome.settings()
         if not config:
             raise ValueError('Connect Navidrome in Playback settings.')
-        return navidrome.audio(config, ident, save=True)
+        return navidrome.audio(config, ident, save=True, metadata=metadata)
     if source == 'monochrome':
         ident = monochrome.identifier(ident, 'track')
         filename = ident + '.flac'
@@ -158,6 +170,19 @@ def download(ident, source='monochrome'):
             os.fsync(output.fileno())
         if written <= 4 or written != total:
             raise ValueError('The download was interrupted. Please retry.')
+        album = (metadata or {}).get('album')
+        if isinstance(album, dict) and album.get('id') and not album.get('title'):
+            try:
+                # Artist shelves can omit album titles. Check both IDs before filling one.
+                title = album_tracks(album['id']).get(ident)
+                if title:
+                    metadata = dict(metadata, album=title)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                pass
+        audio_tags.embed(partial, metadata)
+        written = partial.stat().st_size
+        if written > MAX_AUDIO:
+            raise ValueError('This recording is larger than the 512 MB download limit.')
         partial.replace(destination)
         return {'nativePath': str(destination), 'bytes': written}
     finally:
@@ -167,7 +192,7 @@ def download(ident, source='monochrome'):
 def download_batch(seeds):
     def fetch(seed):
         try:
-            return {'file': download(seed['id'], seed['source'])}
+            return {'file': download(seed['id'], seed['source'], seed.get('metadata'))}
         except (ValueError, OSError) as error:
             return {'reason': str(error)}
 

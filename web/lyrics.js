@@ -120,7 +120,7 @@ export function createLyricsLoader(fetchLyrics) {
 // supersedes outstanding responses without interrupting the audio player.
 export function createLyricsSession(load, view, saveText) {
   const confirmed = new Map();
-  let trackKey = '', request = 0, lines = null, position = 0;
+  let trackKey = '', request = 0, lines = null, position = 0, unavailable = false;
 
   let sampleTime = 0;
   function sync(seconds, sampled = performance.now()) {
@@ -135,9 +135,12 @@ export function createLyricsSession(load, view, saveText) {
     lines = null;
     view.show(track);
     let result;
-    try { result = confirmed.get(trackKey) || await load(track); }
+    try { result = unavailable ? { kind: 'missing' } : confirmed.get(trackKey) || await load(track); }
     catch { result = { kind: 'error' }; }
-    if (ticket !== request || !view.isOpen()) return;
+    if (ticket !== request) return;
+    unavailable = result.kind === 'instrumental' || (result.kind === 'missing' && !result.matched);
+    view.availability?.(!unavailable);
+    if (!view.isOpen()) return;
     view.render(result);
     if (result.refreshSync && globalThis.navigator?.onLine !== false) {
       // Keep older saved lyrics usable while looking for finer timing.
@@ -172,6 +175,8 @@ export function createLyricsSession(load, view, saveText) {
     const key = lyricsKey(track);
     if (key === trackKey) return;
     trackKey = key;
+    unavailable = false;
+    view.availability?.(!!track);
     lines = null;
     position = 0;
     sampleTime = performance.now();
@@ -181,5 +186,5 @@ export function createLyricsSession(load, view, saveText) {
     view.close();
   }
 
-  return { open, readGenius, trackChanged, sync, get position() { return position; } };
+  return { open, readGenius, trackChanged, sync, get unavailable() { return unavailable; }, get position() { return position; } };
 }

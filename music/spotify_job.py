@@ -88,6 +88,13 @@ def start(root, args, kind='spotify'):
     # UI serializes its saves and initiates a job only after its import is durable.
     seeds = (selected(root, playlist_id, args.get('retryMisses', False)) if kind == 'spotify'
              else list(download_entries(args.get('tracks', []))))
+    if kind == 'download' and seeds:
+        from audio_tags import saved_tracks
+        tracks = saved_tracks(root)
+        for key, seed in seeds:
+            track = tracks.get(key)
+            if track:
+                seed['metadata'] = {field: track.get(field) for field in ('title', 'artist', 'album', 'artwork')}
     with database(root, write=True, kind=kind) as db:
         current = status(db)
         if not seeds and current['state'] in ('idle', 'done'):

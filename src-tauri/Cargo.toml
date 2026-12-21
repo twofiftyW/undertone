@@ -1,6 +1,6 @@
 [package]
 name = "undertone"
-version = "0.1.6-beta.1"
+version = "0.1.7-beta"
 description = "Your own little corner of music."
 authors = ["Undertone"]
 edition = "2021"
