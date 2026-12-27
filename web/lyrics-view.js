@@ -3,11 +3,6 @@ import { formatTime } from './core.js';
 import { tr } from './i18n.js';
 import { lyricsLayout, showLyricsTrack } from './lyrics-layout.js';
 
-const notices = {
-  loading: 'Loading lyrics…',
-  error: 'Couldn’t load lyrics. Check your connection and try again.',
-};
-
 export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback, mediaTime }) {
   const isOpen = () => dialog.open && dialog.dataset.kind === 'lyrics';
   const find = selector => dialog.querySelector(selector);
@@ -167,10 +162,9 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     }
   }
 
-  function render({ kind, lines: timeline, text, storageFailed, provider, copyright, geniusURL, matched, reason }) {
+  function render({ kind, lines: timeline, text, storageFailed, provider, copyright, geniusURL, matched }) {
     if (!isOpen()) return;
     const status = find('.lyrics-status');
-    const load = find('.lyrics-load');
     const note = find('.lyrics-note');
     const hasLyrics = kind === 'timed' || kind === 'plain';
     cancelAnimationFrame(frame);
@@ -184,10 +178,8 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     following = true;
     scroller.classList.remove('reading-manually');
     follow.hidden = true;
-    status.textContent = notices[kind] ? tr(notices[kind]) : '';
+    status.textContent = kind === 'loading' ? tr('Loading lyrics…') : '';
     status.hidden = !status.textContent;
-    load.hidden = kind !== 'error';
-    if (!load.hidden) load.textContent = tr('Retry');
     note.textContent = storageFailed ? tr('Couldn’t save lyrics for offline use.') : '';
     note.hidden = !storageFailed;
     scroller.replaceChildren();
@@ -198,12 +190,11 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     find('.lyrics-credit').textContent = [provider, copyright].filter(Boolean).join(' · ');
     const genius = find('.genius-link');
     genius.hidden = !geniusURL || !matched;
-    find('.lyrics-config').hidden = kind !== 'error';
     if (!genius.hidden) {
       status.hidden = false;
-      if (reason === 'page') status.textContent = tr('Continue on Genius to load the lyrics here.');
+      status.textContent = tr('Continue on Genius to load the lyrics here.');
       genius.dataset.url = geniusURL;
-      genius.textContent = tr(matched ? 'Continue with Genius' : 'Search Genius');
+      genius.textContent = tr('Continue with Genius');
     }
 
     if (kind === 'timed') {
