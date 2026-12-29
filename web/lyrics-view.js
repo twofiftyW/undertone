@@ -259,6 +259,7 @@ export function createLyricsView({ dialog, openDialog, closeDialog, seekPlayback
     loading = busy;
     const wasRunning = running;
     running = playing && !busy;
+    find('.record-disc').classList.toggle('spinning', running);
     if (wasRunning && !running) {
       anchor = mediaTime ? mediaTime() : lyricPosition(anchor, performance.now() - sampled, true, 0);
       sampled = performance.now();

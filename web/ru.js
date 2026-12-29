@@ -1,4 +1,10 @@
 export const russian = {
+  "Reorder": "Порядок",
+  "Play {title} next": "Включить «{title}» следующим",
+  "No earlier songs in this queue.": "В этой очереди нет предыдущих треков.",
+  "Nothing up next": "Дальше треков нет",
+  "Your queue is empty": "Очередь пуста",
+  "Use Add songs to choose what plays next.": "Нажмите «Добавить треки», чтобы выбрать музыку.",
   "Via account": "Через аккаунт",
   "Connect through my account": "Подключать через мой аккаунт",
   "Keep your PC awake and signed in. Turn this off to use a different server.": "Оставьте компьютер включённым и не выходите из системы. Отключите эту опцию, чтобы выбрать другой сервер.",

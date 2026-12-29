@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="./lyrics.css">
   <link rel="stylesheet" href="./appearance.css">
   <link rel="stylesheet" href="./studio.css">
+  <link rel="stylesheet" href="./queue.css">
   <script src="./theme.js"></script>
   <script type="module" src="./app.js"></script>
 </head>
@@ -86,7 +87,14 @@
     <footer class="content-footer"><span data-i18n="Made for your kind of listening.">Made for your kind of listening.</span><span><span data-i18n="Monochrome · Navidrome">Monochrome · Navidrome</span> <span class="footer-dot">·</span> <span data-i18n="Your files, offline">Your files, offline</span></span></footer>
   </main>
 
-  <aside id="queue-panel" class="queue-panel hidden" aria-label="Play queue" data-i18n-aria-label="Play queue"><div class="queue-heading"><div><span class="eyebrow" data-i18n="KEEP THE MUSIC GOING">KEEP THE MUSIC GOING</span><h2 data-i18n="Your queue">Your queue</h2></div><button class="icon-btn" data-action="queue" aria-label="Close queue" data-i18n-aria-label="Close queue"><svg class="icon"><use href="#i-close"/></svg></button></div><div id="queue-content"></div></aside>
+  <aside id="queue-panel" class="queue-panel hidden" aria-label="Play queue" data-i18n-aria-label="Play queue">
+    <div class="queue-heading">
+      <h2 data-i18n="Your queue">Your queue</h2>
+      <button class="q-add" data-action="queue-add"><svg class="icon"><use href="#i-plus"/></svg><span data-i18n="Add songs">Add songs</span></button>
+      <button class="icon-btn" data-action="queue" aria-label="Close queue" data-i18n-aria-label="Close queue"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <div id="queue-content"></div>
+  </aside>
 
   <section class="player" aria-label="Music player" data-i18n-aria-label="Music player">
     <button class="player-collapse icon-btn" data-action="expand" aria-label="Collapse player" data-i18n-aria-label="Collapse player"><svg class="icon"><use href="#i-chevron"/></svg></button>

@@ -385,9 +385,10 @@ class PlaybackBridge(private val context: Context) {
         context.startService(Intent(context, PlaybackService::class.java).setAction("replace").putExtra("request", request))
     }
     @JavascriptInterface fun command(action: String, value: String) {
-        if (!PlaybackService.running || action !in setOf("toggle", "next", "previous", "seek", "volume", "equalizer", "meter", "shuffle", "repeat", "language", "stop")) return
+        if (!PlaybackService.running || action !in setOf("toggle", "next", "previous", "skipPrevious", "seek", "volume", "equalizer", "meter", "shuffle", "repeat", "language", "stop")) return
         context.startService(Intent(context, PlaybackService::class.java).setAction(action).putExtra("value", value.take(64)))
     }
     @JavascriptInterface fun state(): String = PlaybackService.snapshot
+    @JavascriptInterface fun shuffleOrder(): String = org.json.JSONArray(PlaybackService.shuffleKeys).toString()
     @JavascriptInterface fun queue(): String = PlaybackService.queueSnapshot
 }

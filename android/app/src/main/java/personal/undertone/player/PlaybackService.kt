@@ -38,7 +38,8 @@ import java.util.Locale
 // Keep the shuffle order by occurrence so preparing a track and advancing select the same entry.
 internal class PlaybackOrder {
     private var keys = emptyList<String>()
-    private var shuffled = emptyList<String>()
+    var shuffled = emptyList<String>()
+        private set
 
     fun update(queueKeys: List<String>, activeIndex: Int, shuffle: Boolean) {
         keys = queueKeys
@@ -72,6 +73,8 @@ class PlaybackService : Service() {
     companion object {
         @Volatile var running = false
         @Volatile var snapshot = "{\"index\":-1,\"playing\":false,\"loading\":false,\"position\":0,\"duration\":0}"
+        @Volatile var shuffleKeys = emptyList<String>()
+            private set
         // Only serialize the potentially large queue when a WebView reattaches.
         @Volatile private var published: JSONObject? = null
         val queueSnapshot: String get() = published?.toString() ?: """{"tracks":[],"index":-1}"""
@@ -216,6 +219,7 @@ class PlaybackService : Service() {
                 "toggle" -> if (isPlaying() || loading && wantsPlay) pause() else play()
                 "next" -> advance(1)
                 "previous" -> previous()
+                "skipPrevious" -> advance(-1)
                 "seek" -> seek(((value.toDoubleOrNull() ?: 0.0) * 1000).toLong())
                 "meter" -> {
                     meterVisible = value == "true"
@@ -383,7 +387,13 @@ class PlaybackService : Service() {
         try { loadTrack(autoplay) } catch (_: Exception) { fail("This track couldn’t start. Try another song.") }
     }
 
-    private fun updateOrder() = playbackOrder.update((0 until tracks.length()).map(::trackKey), index, shuffle)
+    private var orderRevision = 0
+    private fun updateOrder() {
+        playbackOrder.update((0 until tracks.length()).map(::trackKey), index, shuffle)
+        // Expose an immutable snapshot on demand, not the whole order on every playback tick.
+        shuffleKeys = playbackOrder.shuffled
+        orderRevision++
+    }
 
     private fun chooseNext(direction: Int, ended: Boolean) = playbackOrder.next(index, direction, ended, repeat)
 
@@ -510,7 +520,7 @@ class PlaybackService : Service() {
         prepareNext(playing, pos, length)
         val upcoming = nextLoad?.takeUnless { it.failed }
         val level = if (meterVisible && playing) meter.sample(this, player!!.audioSessionId) else 0.0
-        snapshot = JSONObject().put("wave", meter.envelope).put("level", level).put("index", index).put("key", trackKey(index)).put("session", sessionId).put("serial", serial).put("playedAt", playedAt).put("upcoming", chooseNext(1, false)).put("eqError", equalizer.unavailable).put("nextKey", upcoming?.key.orEmpty()).put("nextPrepared", upcoming?.ready == true).put("handoffs", handoffs).put("playing", playing).put("loading", loading).put("sampledAt", sampledAt).put("position", pos / 1000.0).put("duration", length / 1000.0).put("shuffle", shuffle).put("repeat", repeat).put("error", error).toString()
+        snapshot = JSONObject().put("orderRevision", orderRevision).put("wave", meter.envelope).put("level", level).put("index", index).put("key", trackKey(index)).put("session", sessionId).put("serial", serial).put("playedAt", playedAt).put("upcoming", chooseNext(1, false)).put("eqError", equalizer.unavailable).put("nextKey", upcoming?.key.orEmpty()).put("nextPrepared", upcoming?.ready == true).put("handoffs", handoffs).put("playing", playing).put("loading", loading).put("sampledAt", sampledAt).put("position", pos / 1000.0).put("duration", length / 1000.0).put("shuffle", shuffle).put("repeat", repeat).put("error", error).toString()
         val state = if (loading) PlaybackState.STATE_BUFFERING else if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         if (notify) session.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP).setState(state, pos, if (playing) 1f else 0f).build())
         if (notify && index >= 0) getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
@@ -544,6 +554,7 @@ class PlaybackService : Service() {
         running = false
         snapshot = "{\"index\":-1,\"playing\":false,\"loading\":false,\"position\":0,\"duration\":0}"
         published = null
+        shuffleKeys = emptyList()
         super.onDestroy()
     }
 }

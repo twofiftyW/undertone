@@ -50,3 +50,51 @@ export function swipeToQueue(view, add) {
     }
   }, true);
 }
+
+// The mini-player is a two-way transport, independent of the library's add gesture.
+export function swipePlayer(area, canSkip, skip) {
+  let touch, suppressUntil = 0;
+  function finish(event, commit = false) {
+    if (!touch || (event && touch.id !== event.pointerId)) return;
+    const { x, horizontal } = touch;
+    touch = null;
+    area.classList.remove('scrubbing-track', 'skip-ready');
+    area.style.removeProperty('--track-shift');
+    area.removeAttribute('data-skip');
+    if (!horizontal) return;
+    suppressUntil = performance.now() + 400;
+    if (!commit || !canSkip()) return;
+    const dx = event.clientX - x;
+    if (Math.abs(dx) >= COMMIT_DISTANCE) skip(Math.sign(dx));
+  }
+  area.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'touch') return;
+    if (!event.isPrimary) { finish(); return; }
+    suppressUntil = 0;
+    if (!canSkip() || event.target.closest('#now-like')) return;
+    touch = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  });
+  area.addEventListener('pointermove', event => {
+    if (touch?.id !== event.pointerId) return;
+    const dx = event.clientX - touch.x, dy = Math.abs(event.clientY - touch.y);
+    if (!touch.horizontal) {
+      if (dy > 10 && dy >= Math.abs(dx)) { finish(event); return; }
+      if (Math.abs(dx) < Math.max(12, dy * 1.4)) return;
+      touch.horizontal = true;
+      area.setPointerCapture(event.pointerId);
+      area.classList.add('scrubbing-track');
+    }
+    area.dataset.skip = dx < 0 ? 'previous' : 'next';
+    area.classList.toggle('skip-ready', Math.abs(dx) >= COMMIT_DISTANCE);
+    area.style.setProperty('--track-shift', `${Math.max(-80, Math.min(80, dx * .8))}px`);
+  });
+  area.addEventListener('pointerup', event => finish(event, true));
+  area.addEventListener('pointercancel', event => finish(event));
+  area.addEventListener('lostpointercapture', event => { if (event.target === area) finish(event); });
+  area.addEventListener('click', event => {
+    if (event.detail && performance.now() < suppressUntil) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+}
