@@ -24,6 +24,8 @@ function trackMetadata(track) {
     ...fields(track, TRACK_FIELDS),
     ...(track.source === 'monochrome' && typeof track.recordingId === 'string' && /^[0-9]{17,20}$/.test(track.recordingId)
       ? { recordingId: track.recordingId } : {}),
+    ...(track.source === 'navidrome' && typeof track.coverId === 'string' && /^[a-zA-Z0-9_-]{1,96}(?::[0-9]{1,4})?$/.test(track.coverId)
+      ? { coverId: track.coverId } : {}),
     artwork: httpsImage(track.artwork),
     artists: Array.isArray(track.artists) ? track.artists.filter(a => typeof a?.name === 'string')
       .map(a => ({ id: validId(a.id) ? a.id : '', name: a.name })) : [],

@@ -95,7 +95,7 @@ def start(root, args, kind='spotify'):
         for key, seed in seeds:
             track = tracks.get(key)
             if track:
-                seed['metadata'] = {field: track.get(field) for field in ('title', 'artist', 'album', 'artwork')}
+                seed['metadata'] = {field: track.get(field) for field in ('title', 'artist', 'album', 'artwork', 'coverId')}
     with database(root, write=True, kind=kind) as db:
         current = status(db)
         if not seeds and current['state'] in ('idle', 'done'):

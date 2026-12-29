@@ -15,6 +15,7 @@ import requests
 import offline
 
 ID = re.compile(r'[A-Za-z0-9_-]{1,96}\Z')
+COVER_ID = re.compile(r'[A-Za-z0-9_-]{1,96}(?::[0-9]{1,4})?\Z')
 FORMATS = ('flac', 'mp3', 'm4a', 'ogg', 'opus', 'webm', 'wav')
 CONNECTION = 'Could not reach Navidrome. Check the server address and API key.'
 
@@ -111,9 +112,11 @@ def songs(config, query):
             continue
         artist = row.get('artist') or 'Unknown artist'
         isrc = row.get('isrc') or ''
+        cover_id = str(row.get('coverArt') or '')
         yield dict(id='navidrome:' + ident, source='navidrome', kind='song', remoteId=ident,
                    title=row['title'], artist=artist, artists=[dict(id='', name=artist)],
                    album=dict(id='', title=row.get('album') or ''), artwork='',
+                   coverId=cover_id if COVER_ID.fullmatch(cover_id) else '',
                    explicit=row.get('explicitStatus') == 'explicit',
                    duration=int(row.get('duration') or 0), isrc=isrc[0] if isinstance(isrc, list) else isrc)
 
@@ -181,7 +184,7 @@ def audio(config, ident, save=False, metadata=None):
             dest = directory / ('nav-' + ident + '.' + ext)
             if save and metadata:
                 from audio_tags import embed
-                embed(partial, metadata, lambda: cover(ident, config))
+                embed(partial, metadata, lambda: cover(ident, config, metadata.get('coverId')))
                 size = partial.stat().st_size
                 if size > limit:
                     raise ValueError('Not enough space or track too large.')
@@ -205,16 +208,70 @@ def audio(config, ident, save=False, metadata=None):
             partial.unlink(missing_ok=True)
 
 
-def cover(ident, config=None):
-    config = config or settings()
-    if not config or not ID.fullmatch(ident):
+def mirror_cover(path):
+    import audio_tags
+    from backend import cached
+
+    def fetch():
+        url = audio_tags.mirror_artwork(path)
+        if url:
+            data = audio_tags.catalog_cover(url)
+            if data and (uri := picture_uri(data)):
+                return uri
+        raise ValueError('No matching cover')  # Do not cache misses.
+
+    try:
+        stat = path.stat()
+        return cached('mirror-cover', [path.name, stat.st_mtime_ns, stat.st_size], fetch, 30 * 86400)
+    except (OSError, requests.RequestException, ValueError):
         return None
-    with post(config, 'getCoverArt', id=ident, size=480) as response:
-        mime = response.headers.get('Content-Type', '').split(';')[0]
-        if response.status_code == 200 and mime in ('image/jpeg', 'image/png', 'image/webp'):
-            data = response.raw.read(384001)
-            if len(data) <= 384000:
-                return 'data:' + mime + ';base64,' + base64.b64encode(data).decode('ascii')
+
+
+def cover(ident, config=None, cover_id=None):
+    if not isinstance(ident, str) or not ID.fullmatch(ident):
+        return None
+    if os.environ.get('UNDERTONE_DOWNLOAD_DIR'):
+        saved = offline.find_download(root(), ident, 'navidrome')
+        if saved:
+            from audio_tags import embedded_picture
+            data = embedded_picture(saved['nativePath'])
+            if data and (uri := picture_uri(data)):
+                return uri
+            if uri := mirror_cover(Path(saved['nativePath'])):
+                return uri
+    config = config or settings()
+    if not config:
+        return None
+    # Older saved rows only have the media-file ID. Navidrome prefixes its
+    # media-file artwork IDs with mf-; other Subsonic servers accept a plain ID.
+    # The account proxy accepts plain IDs only, not disc suffixes such as :1.
+    if 'session' in config and isinstance(cover_id, str) and ':' in cover_id:
+        cover_id = None
+    candidates = [cover_id, ident, 'mf-' + ident]
+    seen = set()
+    for key in candidates:
+        if not isinstance(key, str) or not COVER_ID.fullmatch(key) or key in seen:
+            continue
+        seen.add(key)
+        with post(config, 'getCoverArt', id=key, size=480) as response:
+            if response.status_code in (401, 403, 429):
+                break
+            if response.status_code == 200:
+                data = response.raw.read(384001)
+                if len(data) <= 384000 and (uri := picture_uri(data)):
+                    return uri
+
+
+def picture_uri(data):
+    if data.startswith(b'\xff\xd8\xff'):
+        mime = 'image/jpeg'
+    elif data.startswith(b'\x89PNG\r\n\x1a\n'):
+        mime = 'image/png'
+    elif data.startswith(b'RIFF') and data[8:12] == b'WEBP':
+        mime = 'image/webp'
+    else:
+        return None
+    return 'data:' + mime + ';base64,' + base64.b64encode(data).decode('ascii')
 
 
 # Bound optional catalog matches without interrupting explicit server playback.

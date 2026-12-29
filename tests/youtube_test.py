@@ -57,6 +57,10 @@ with tempfile.TemporaryDirectory() as folder:
         assert Path(saved['nativePath']).read_bytes() == data
     with patch.object(youtube_audio, '_extract', side_effect=AssertionError('offline cache miss')):
         assert offline.download(ident, 'youtube') == saved
+        for retry in (False, True):
+            args = dict(row, force=retry, buffered=retry)
+            assert backend.dispatch('resolve', args) == {'url': saved['nativePath'], 'offline': True}
+            assert android_bridge.dispatch('resolve_track', {'track': track, 'buffered': retry})['url'] == saved['nativePath']
         assert android_bridge.dispatch('resolve_track', {'track': track})['offline']
         android_bridge.dispatch('remove_download', row)
         assert not android_bridge.dispatch('offline_file', row)

@@ -192,11 +192,15 @@ def resolve(ident, *, probe=False):
 
 def playback(ident, buffered=False):
     directory = os.environ.get('UNDERTONE_DOWNLOAD_DIR')
+    # The download can finish between queue preparation and a playback retry.
+    # Never probe a signed URL or reuse a temporary stream over a saved copy.
+    import offline
+    if directory and (saved := offline.find_download(Path(directory), ident, 'youtube')):
+        return {'url': saved['nativePath'], 'offline': True}
     if not directory or not buffered:
         return resolve(ident, probe=True)
     # Some native decoders cannot open signed HTTPS streams directly. Stage a
     # complete, seekable file on retry only. Never list or sync it as a download.
-    import offline
     cache = Path(directory) / '.youtube-cache'
     cache.mkdir(parents=True, exist_ok=True)
     saved = offline.find_download(cache, ident, 'youtube')

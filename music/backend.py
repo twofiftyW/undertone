@@ -24,7 +24,9 @@ def cached(kind, args, fetch, ttl=3600, force=False):
     key = hashlib.sha256(json.dumps([kind, args], sort_keys=True).encode()).hexdigest()
     directory = CACHE
     limit = 200
-    if kind in ('recording-match-v6', 'musicbrainz-v1', 'spotify-track-v1', 'youtube-match-v1'):
+    if kind == 'mirror-cover':
+        directory = CACHE / kind
+    elif kind in ('recording-match-v6', 'musicbrainz-v1', 'spotify-track-v1', 'youtube-match-v1'):
         # A single supported Spotify export can contain 20,000 distinct recordings.
         # Keep their results apart from the small browse cache and prune one bucket at a time.
         directory = CACHE / ('recordings' if kind == 'recording-match-v6' else kind) / key[:2]
@@ -77,7 +79,7 @@ def dispatch(operation, args):
     if operation == 'navidrome':
         import navidrome
         if args.get('cover'):
-            return navidrome.cover(args['cover'])
+            return navidrome.cover(args['cover'], cover_id=args.get('coverId'))
         if args.get('prefer'):
             return navidrome.prefer(args['track'])
         if args.get('search'):

@@ -1,5 +1,6 @@
 """Fill missing tags in verified download staging files before publication."""
 import base64
+import filecmp
 import json
 import re
 from pathlib import Path
@@ -19,9 +20,30 @@ def saved_tracks(root):
         return {}
 
 
+VIDEO_COVER = re.compile(r'https://i\.ytimg\.com/vi/[a-zA-Z0-9_-]{11}/hqdefault\.jpg')
+
+
+def mirror_artwork(path):
+    # A home server can index the app's downloads without retaining the original
+    # catalog ID. Match bytes, never just a title, duration or file size.
+    for other in path.parent.glob('*' + path.suffix):
+        video = re.fullmatch(r'youtube-([a-zA-Z0-9_-]{11})', other.stem)
+        if not video and not re.fullmatch(r'[0-9]{17,20}', other.stem):
+            continue
+        try:
+            if other.is_symlink() or not filecmp.cmp(path, other, shallow=False):
+                continue
+        except OSError:
+            continue
+        if video:
+            return f'https://i.ytimg.com/vi/{video[1]}/hqdefault.jpg'
+        original = saved_tracks(path.parent.parent).get('monochrome:' + other.stem) or {}
+        return original.get('artwork')
+
+
 def catalog_cover(url):
     # A synced library is untrusted. Never fetch arbitrary URLs or follow redirects.
-    if not isinstance(url, str) or not COVER_URL.fullmatch(url):
+    if not isinstance(url, str) or not (COVER_URL.fullmatch(url) or VIDEO_COVER.fullmatch(url)):
         return
     url = url.replace('https://tracks.monochrome.st/', 'https://apiv2.monochrome.st/default/')
     with requests.get(url, timeout=(3, 5), allow_redirects=False, stream=True) as response:

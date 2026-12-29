@@ -72,7 +72,7 @@ def dispatch(operation, args):
             if data:
                 return {'image': base64.b64encode(data).decode('ascii')}
         if source == 'navidrome':
-            uri = navidrome.cover(ident)
+            uri = navidrome.cover(ident, cover_id=track.get('coverId'))
             return {'image': uri.split(',', 1)[1] if uri else ''}
         image = audio_tags.artwork(track, None)
         return {'image': base64.b64encode(image[1]).decode('ascii') if image else ''}

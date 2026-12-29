@@ -500,7 +500,9 @@ class PlaybackService : Service() {
         val pending = nextLoad
         if (pending != null && !(nearEnd && pending.diskOnly && pending.failed)) return
         val track = tracks.getJSONObject(upcoming)
-        val offlineOnly = !nearEnd || connectivity?.activeNetwork == null ||
+        // Never promote a speculative YouTube stream after a download finishes.
+        // A disk miss is retried by loadTrack at handoff, even in the background.
+        val offlineOnly = track.optString("source") == "youtube" || !nearEnd || connectivity?.activeNetwork == null ||
             (!playingStream && track.optString("source") != "monochrome")
         if (pending != null && offlineOnly) return
         val load = TrackLoad(key)

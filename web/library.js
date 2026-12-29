@@ -17,7 +17,7 @@ export function savedTrackMetadata(track, previous) {
 // Preserve library references to retired catalogs without keeping their media URLs.
 export function supportedRecording(track) {
   // Older builds kept the YouTube ID but converted non-downloaded tracks to placeholders.
-  if (track?.source === 'unmatched' && /^youtube:[A-Za-z0-9_-]{11}$/.test(track.id)) {
+  if (['unmatched', 'youtube'].includes(track?.source) && /^youtube:[A-Za-z0-9_-]{11}$/.test(track.id)) {
     return { ...track, source: 'youtube', kind: 'song', remoteId: track.id.slice(8) };
   }
   if (!track?.source || ['local', 'youtube', 'monochrome', 'navidrome', 'unmatched'].includes(track.source)) return track;

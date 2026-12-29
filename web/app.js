@@ -19,7 +19,8 @@ import { createLyricsLoader, createLyricsSession, lyricLead } from './lyrics.js'
 import { showLyricsTrack } from './lyrics-layout.js';
 import { createLyricsView } from './lyrics-view.js';
 import { importSources, supportedRecording, canDownload, resolveCatalogAudio, appendSpotifyPreview, prepareSpotifyCollections, appendSpotifyToPlaylist, replaceLibraryTracks, mergePCLibrary, savedTrackMetadata, isDuplicateImport } from "./library.js";
-import { coverCollage } from './covers.js';
+import { coverCollage, serverCover } from './covers.js';
+import { serverCovers } from './server-covers.js';
 import { deviceLink } from './link.js';
 import { TrackWindows } from './track-window.js';
 import { appUpdates } from './updates.js';
@@ -279,7 +280,7 @@ function playlist() { return library.playlists.find((p) => `playlist:${p.id}` ==
 function art(track, lazy = true) {
   const release = track?.id?.startsWith('mono:album:');
   if (release) track = albums.get(track.id) || track;
-  const content = track?.artwork ? `<img class="cover" decoding="async" data-cover src="${h(track.artwork)}" alt="" ${lazy ? 'loading="lazy"' : ""}>` : coverCollage(track);
+  const content = track?.artwork ? `<img class="cover" decoding="async" data-cover src="${h(track.artwork)}" alt="" ${lazy ? 'loading="lazy"' : ""}>` : serverCover(track, coverCollage(track));
   return release ? `<span class="album-cover" data-cover-album="${h(track.id)}">${content}</span>` : content;
 }
 
@@ -875,23 +876,21 @@ function updatePlayIcons() {
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = playing ? "playing" : "paused";
 }
 
-let serverCoverId, serverArtwork;
+const serverImages = serverCovers(async (cover, coverId) => {
+  if (!server && !library.downloads['navidrome:' + cover]?.nativePath) return;
+  return musicRequest('navidrome', { cover, coverId });
+});
+let serverArtwork = '';
 function updateServerCover() {
-  if (!server || current?.source !== 'navidrome') return;
-  const id = current.remoteId;
-  if (serverCoverId === id) {
-    if (serverArtwork) $('#now-art').innerHTML = art({ artwork: serverArtwork }, false);
-    return;
-  }
-  serverCoverId = id;
   serverArtwork = '';
-  musicRequest('navidrome', { cover: id }).then(image => {
-    if (serverCoverId !== id || !image) return;
+  if (current?.source !== 'navidrome') return;
+  const track = current;
+  serverImages.load(track.remoteId, track.coverId).then(image => {
+    if (!image || current !== track) return;
     serverArtwork = image;
-    if (current?.source !== 'navidrome' || current.remoteId !== id) return;
-    $('#now-art').innerHTML = art({ artwork: image }, false);
+    mediaMetadata();
     if (lyricsView.isOpen()) showLyricsTrack(dialog, { ...current, artwork: image });
-  }).catch(() => {});
+  });
 }
 
 function updatePlayer() {
@@ -962,7 +961,7 @@ function showTrackLyrics() {
     $('#volume').dispatchEvent(new Event('input'));
   };
   volume.onchange = () => $('#volume').dispatchEvent(new Event('change'));
-  if (current.source === 'navidrome' && serverCoverId === current.remoteId && serverArtwork)
+  if (current.source === 'navidrome' && serverArtwork)
     showLyricsTrack(dialog, { ...current, artwork: serverArtwork });
   updateStage();
   lyricsView.playback(playing, loading);
@@ -1001,7 +1000,8 @@ function seekPlayback(seconds) {
 
 function mediaMetadata() {
   if (current && "mediaSession" in navigator && "MediaMetadata" in window) {
-    navigator.mediaSession.metadata = new MediaMetadata({ title: current.title, artist: current.artist, album: current.album?.title || (current.source === "local" ? tr("Your music") : current.source === "monochrome" ? "Monochrome" : current.source === "navidrome" ? "Navidrome" : "Undertone"), artwork: current.artwork ? [{ src: current.artwork, sizes: "480x480", type: "image/jpeg" }] : [] });
+    const artwork = current.source === 'navidrome' ? serverArtwork || current.artwork : current.artwork;
+    navigator.mediaSession.metadata = new MediaMetadata({ title: current.title, artist: current.artist, album: current.album?.title || (current.source === "local" ? tr("Your music") : current.source === "monochrome" ? "Monochrome" : current.source === "navidrome" ? "Navidrome" : "Undertone"), artwork: artwork ? [{ src: artwork }] : [] });
   }
 }
 
@@ -1221,12 +1221,13 @@ function primeNextTrack() {
   const upcoming = queue[index];
   const onDisk = upcoming?.source === 'local' || Boolean(library.downloads[upcoming?.id]?.nativePath);
   // Never open a verification dialog for a speculative load.
-  const canStream = upcoming?.source === 'monochrome' ? sessionReady() : streaming;
+  // A speculative YouTube URL can outlive a just-completed download. Only stage files.
+  const canStream = upcoming?.source === 'monochrome' ? sessionReady() : streaming && upcoming?.source !== 'youtube';
   const inWindow = onDisk ? !audio.paused : !offlineOnly && canStream && inPreloadWindow(audio);
   if (nextPreload?.key === upcoming?.queueKey && nextPreload?.fromKey === current.queueKey) return;
   clearPreload();
   if (!inWindow || !upcoming || index === queueIndex) return;
-  const request = { key: upcoming.queueKey, fromKey: current.queueKey };
+  const request = { key: upcoming.queueKey, trackId: upcoming.id, fromKey: current.queueKey };
   nextPreload = request;
   request.task = (async () => {
     try {
@@ -1458,7 +1459,7 @@ async function addTrackToPlaylist(playlistId, trackId) {
 }
 
 function about() {
-  const version = updates?.version || "0.1.9 Beta";
+  const version = updates?.version || "0.2.0 Beta";
   openDialog(`${settingsHeader('about')}<div class="about-brand"><img data-app-icon src="${appIconPath()}" width="44" height="44" alt=""><h2>undertone.</h2></div><div class="about-list"><div><strong>${h(tr("Music, with less noise."))}</strong>${h(tr("No app account, ads, or subscription."))}</div><div><strong>${h(tr("Search Monochrome."))}</strong>${h(tr("Songs, artists, albums, and release tracks come from its public Tracks catalog."))}</div><div><strong>${h(tr("Artist mixes."))}</strong>${h(tr("Your listening and likes choose an artist, then mix more of their catalog. This source doesn’t currently provide similar-artist recommendations."))}</div><div><strong>${h(tr("Sound that follows your computer."))}</strong>${h(tr("Undertone has its own volume channel and uses your system’s default output."))}</div><div><strong>${h(tr("Listen offline."))}</strong>${h(tr("Download songs, albums, or playlists. Saved audio is used before an internet stream."))}</div><div><strong>${h(tr("Bring your Spotify library."))}</strong>${h(tr("Import playlists and Liked Songs from account-data JSON/ZIP files or playlist CSVs. Unmatched songs stay visible for review."))}</div><div><strong>${h(tr("Your collection stays yours."))}</strong>${h(tr("Imported files, downloads, and your library stay on this device. Connect your phone and PC to copy them over Wi-Fi."))}</div><div><strong>${h(tr("A few shortcuts."))}</strong>${h(tr("Space to play or pause. / to search. M to mute."))}</div></div><p class="about-version">Undertone ${h(version)} · ${platform === "ios" ? "iOS" : nativeAudio ? "Android" : platform === "windows" ? "Windows" : "Linux"}</p>`, 'settings-about');
 }
 
@@ -1674,13 +1675,16 @@ const downloadJob = deviceStorage ? spotifyJobClient({
   request: (operation, args) => spotifyJobRequest(operation.replace('spotify_job_', 'download_job_'), args),
   apply: items => {
     for (const item of items) {
-      if (item.file) library.downloads[item.id] = { ...item.file, downloadedAt: Date.now() };
-      else {
+      if (item.file) {
+        library.downloads[item.id] = { ...item.file, downloadedAt: Date.now() };
+        if (nextPreload?.trackId === item.id) clearPreload();
+      } else {
         if (library.downloads[item.id]?.pending === 'job') delete library.downloads[item.id];
         const track = getTrack(item.id);
         if (track) downloadErrors.set(item.id, { track, error: item.reason });
       }
     }
+    primeNextTrack();
     render();
   },
   save: saveLibrary,
@@ -1745,7 +1749,8 @@ function setAccountServer(token) {
   window.UndertoneDevice?.setAccountPlayback?.(useAccount ? token : '');
   const next = manualServer || (useAccount ? 'account' : '');
   server = next;
-  serverCoverId = serverArtwork = '';
+  serverImages.reset();
+  updateServerCover();
   catalogCache.clear();
   if (!server && searchCategory === 'navidrome') searchCategory = 'all';
   if (page === 'search' && !account.locked) loadCatalog();

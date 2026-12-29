@@ -918,3 +918,26 @@ test('a manual correction remaps playlist and likes while retaining the download
   assert.equal(library.downloads[previous.id].nativePath, '/saved/old.m4a');
   assert.equal(library.tracks[previous.id].spotifyUris, undefined);
 });
+
+test('Navidrome cover IDs survive sync but private images and keys do not', async () => {
+  const { accountSnapshot } = await import('../web/account-library.js');
+  const { coverCollage } = await import('../web/covers.js');
+  const track = { id: 'navidrome:abc', source: 'navidrome', remoteId: 'abc', title: 'Title', artist: 'Artist',
+    coverId: 'al-art', artwork: 'data:image/png;base64,private', apiKey: 'secret' };
+  const snapshot = accountSnapshot({ liked: [track.id], tracks: { [track.id]: track } });
+  assert.doesNotMatch(JSON.stringify(snapshot), /private|secret/);
+  assert.equal(snapshot.tracks[track.id].coverId, 'al-art');
+  assert.match(coverCollage({ tracks: [snapshot.tracks[track.id]] }), /data-cover-id="al-art"/);
+});
+
+test('restore the canonical YouTube video ID before checking device storage', async () => {
+  const { supportedRecording } = await import('../web/library.js');
+  const song = supportedRecording({ id: 'youtube:abcd-E_0123', source: 'youtube', remoteId: 'old' });
+  const native = { invoke: async (name, args) => {
+    assert.equal(name, 'offline_file');
+    assert.deepEqual(args, { id: 'abcd-E_0123', source: 'youtube' });
+    return { nativePath: 'saved.m4a' };
+  } };
+  const result = await resolveCatalogAudio(song, native, () => assert.fail('requested stream'), true);
+  assert.equal(result.url, 'saved.m4a');
+});
