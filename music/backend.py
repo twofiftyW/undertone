@@ -75,7 +75,7 @@ def dispatch(operation, args):
         if args.get('cover'):
             return navidrome.cover(args['cover'])
         if args.get('prefer'):
-            return navidrome.resolve(args['track'])
+            return navidrome.prefer(args['track'])
         if args.get('search'):
             config = navidrome.settings()
             if not config:

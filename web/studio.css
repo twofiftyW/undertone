@@ -303,7 +303,15 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
 .source-art .cover-collage { min-width:0; min-height:0 }
 .source-art .cover-tile { font-size:7px; min-width:0; min-height:0 }
 .lyrics-title,.lyrics-artist button { text-align:start; max-width:100%; color:inherit }
-.lyrics-artist button { font:inherit; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:bottom }
+.lyrics-artist {
+  display:flex; align-items:baseline; flex-wrap:wrap; gap:3px 0; margin-top:8px; line-height:1.45;
+  max-height:calc(2.9em + 3px); overflow-y:auto; scrollbar-width:thin;
+}
+.lyrics-artist button { font:inherit; letter-spacing:normal; overflow-wrap:anywhere; padding:0 }
+.lyrics-artist button:not(:last-child)::after { content:','; margin-inline-end:.4em; color:#ffffffa8 }
+@media (max-width:760px), (max-height:510px) {
+  .lyrics-artist { margin-top:5px; font-size:calc(13px * var(--ui-scale,1)) }
+}
 @media (hover:hover) {
   .lyrics-title:hover,.lyrics-artist button:hover { text-decoration:underline; text-underline-offset:3px }
 }

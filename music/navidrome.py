@@ -1,5 +1,6 @@
 """Private OpenSubsonic client. Only the native engine handles the server key."""
 import base64
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 import hashlib
 import json
 import os
@@ -214,6 +215,22 @@ def cover(ident, config=None):
             data = response.raw.read(384001)
             if len(data) <= 384000:
                 return 'data:' + mime + ';base64,' + base64.b64encode(data).decode('ascii')
+
+
+# Bound optional catalog matches without interrupting explicit server playback.
+# Limit concurrent staging; never leave an unbounded queue of skipped tracks.
+_preferences = ThreadPoolExecutor(max_workers=2, thread_name_prefix='server-match')
+
+
+def prefer(track, budget=1.2):
+    if not settings():
+        return None
+    job = _preferences.submit(resolve, track)
+    try:
+        return job.result(timeout=budget)
+    except TimeoutError:
+        job.cancel()
+        return None
 
 
 def resolve(track):

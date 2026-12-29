@@ -98,6 +98,7 @@ class PlaybackService : Service() {
         var streaming = false
         var ready = false
         var failed = false
+        var diskOnly = false
     }
 
     private var tracks = JSONArray()
@@ -115,6 +116,8 @@ class PlaybackService : Service() {
     private var bands: JSONArray? = null
     private val equalizer = SessionEqualizer()
     private val meter = WaveMeter()
+    private val stats by lazy { ListeningStats(applicationContext) }
+    private var statsOwner = ""
     private var meterVisible = false
     private var error = ""
     private var resumeAfterFocus = false
@@ -190,6 +193,7 @@ class PlaybackService : Service() {
                         val incoming = payload.getJSONArray("tracks")
                         require(incoming.length() in 1..20000)
                         if (intent.action == "load") {
+                            statsOwner = payload.optString("statsOwner", "")
                             tracks = incoming
                             index = payload.optInt("index", 0)
                             require(index in 0 until tracks.length())
@@ -202,7 +206,8 @@ class PlaybackService : Service() {
                             volume = payload.optDouble("volume", 0.8).toFloat().coerceIn(0f, 1f)
                             cover = null
                             startForeground(NOTIFICATION, notification())
-                            loadTrack()
+                            // Only the initial selection has already tried the optional server.
+                            loadTrack(serverResult = if (payload.has("serverResult")) payload.optString("serverResult") else null)
                         } else if (payload.optString("session", "") == sessionId) {
                             val activeKey = trackKey(index)
                             tracks = incoming
@@ -248,20 +253,21 @@ class PlaybackService : Service() {
         return listOf("audio", "downloads").any { file.canonicalPath.startsWith(File(filesDir, it).canonicalPath + File.separator) } && file.isFile
     }
 
-    private fun loadTrack(autoplay: Boolean = true) {
+    private fun loadTrack(autoplay: Boolean = true, serverResult: String? = null) {
         if (index < 0 || index >= tracks.length()) return
         clearNext()
         player?.release()
         val load = TrackLoad(trackKey(index))
         activeLoad = load
         beginTrack(autoplay)
-        resolveTrack(load, tracks.getJSONObject(index))
+        resolveTrack(load, tracks.getJSONObject(index), serverResult = serverResult)
         refresh()
     }
 
     private fun beginTrack(autoplay: Boolean) {
         wantsPlay = autoplay
         error = ""
+        stats.select(statsOwner, tracks.getJSONObject(index))
         serial++
         playedAt = 0
         cover = null
@@ -270,12 +276,15 @@ class PlaybackService : Service() {
         publishQueue()
     }
 
-    private fun playbackUri(track: JSONObject, offlineOnly: Boolean): String? {
+    private fun playbackUri(track: JSONObject, offlineOnly: Boolean, serverResult: String?): String? {
         val id = track.optString("remoteId")
         val source = track.optString("source")
         if (source == "monochrome" && MONOCHROME_ID.matches(id)) {
             // An existing download still goes through the engine's complete-file and format checks.
-            if (!File(filesDir, "downloads/$id.flac").isFile && !Engine.accountPlayback && !File(filesDir, "navidrome.json").isFile) {
+            val checked = serverResult != null
+            val noServer = !Engine.accountPlayback && !File(filesDir, "navidrome.json").isFile
+            if (!File(filesDir, "downloads/$id.flac").isFile && (checked || noServer)) {
+                if (!serverResult.isNullOrEmpty() && serverResult.startsWith(File(filesDir, "downloads").path + "/") && validSource(serverResult)) return serverResult
                 if (offlineOnly) return null
                 val access = runCatching { JSONObject(File(cacheDir, "music/playback-session.json").readText()) }.getOrNull()
                 if (access == null || access.optLong("expires") <= System.currentTimeMillis() / 1000)
@@ -289,10 +298,10 @@ class PlaybackService : Service() {
         return if (result.isNull("url")) null else result.getString("url")
     }
 
-    private fun resolveTrack(load: TrackLoad, track: JSONObject, offlineOnly: Boolean = false) {
+    private fun resolveTrack(load: TrackLoad, track: JSONObject, offlineOnly: Boolean = false, serverResult: String? = null) {
         workers.execute {
             try {
-                val uri = playbackUri(track, offlineOnly)
+                val uri = playbackUri(track, offlineOnly, serverResult)
                 if (uri == null) { handler.post { if (load === nextLoad) load.failed = true }; return@execute }
                 require(validSource(uri))
                 handler.post {
@@ -354,6 +363,7 @@ class PlaybackService : Service() {
     }
 
     private fun seek(position: Long) {
+        stats.stop()
         if (prepared) player?.seekTo(position.coerceIn(0L, duration()), MediaPlayer.SEEK_CLOSEST)
         refresh()
     }
@@ -476,14 +486,23 @@ class PlaybackService : Service() {
 
     private fun prepareNext(playing: Boolean, position: Long, duration: Long) {
         val playingStream = activeLoad?.streaming == true
-        val inWindow = playing && (!playingStream || duration - position in 1L..PRELOAD_WINDOW_MS)
+        val nearEnd = duration - position in 1L..PRELOAD_WINDOW_MS
+        val inWindow = playing && (!playingStream || nearEnd)
         val upcoming = chooseNext(1, true)
         val key = trackKey(upcoming)
         if (nextLoad?.key != key) clearNext()
-        if (key.isEmpty() || upcoming == index || nextLoad != null || !inWindow) return
+        if (key.isEmpty() || upcoming == index || !inWindow) return
+        // A disk-only miss early in a local track can be retried in the stream window.
+        val pending = nextLoad
+        if (pending != null && !(nearEnd && pending.diskOnly && pending.failed)) return
+        val track = tracks.getJSONObject(upcoming)
+        val offlineOnly = !nearEnd || connectivity?.activeNetwork == null ||
+            (!playingStream && track.optString("source") != "monochrome")
+        if (pending != null && offlineOnly) return
         val load = TrackLoad(key)
+        load.diskOnly = offlineOnly
         nextLoad = load
-        resolveTrack(load, tracks.getJSONObject(upcoming), !playingStream || connectivity?.activeNetwork == null)
+        resolveTrack(load, track, offlineOnly)
     }
 
     private fun loadFailed(load: TrackLoad, message: String) {
@@ -517,6 +536,7 @@ class PlaybackService : Service() {
         val sampledAt = System.currentTimeMillis()
         val pos = position()
         val length = duration()
+        stats.sample(playing, pos, sampledAt)
         prepareNext(playing, pos, length)
         val upcoming = nextLoad?.takeUnless { it.failed }
         val level = if (meterVisible && playing) meter.sample(this, player!!.audioSessionId) else 0.0
@@ -538,6 +558,7 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        stats.stop()
         clearNext()
         meter.release()
         equalizer.release()
