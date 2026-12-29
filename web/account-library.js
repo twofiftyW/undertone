@@ -1,3 +1,4 @@
+import { presetKey } from './equalizer.js';
 import { cleanPreferences } from './preferences.js';
 import { importSources, supportedRecording } from './library.js';
 
@@ -182,6 +183,13 @@ export function mergeAccountSnapshots(base, local, remote) {
     if (base.preferences[key] !== undefined && !same(base.preferences[key], local.preferences[key])) {
       preferences[key] = local.preferences[key];
     }
+  }
+  // Saved curves are independent of the current slider values. Missing lists
+  // come from older clients; an explicit empty list means the last one was deleted.
+  const before = base.preferences.eqPresets;
+  if (before || local.preferences.eqPresets || remote.preferences.eqPresets) {
+    preferences.eqPresets = mergeCollection(before || [], local.preferences.eqPresets ?? before ?? [],
+      remote.preferences.eqPresets ?? before ?? [], presetKey);
   }
   const id = value => value;
   const recent = mergeCollection(base.recent, local.recent, remote.recent, id).slice(0, 20);

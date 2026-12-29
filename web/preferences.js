@@ -1,4 +1,4 @@
-import { presets } from './equalizer.js';
+import { presets, cleanPresets, validBands } from './equalizer.js';
 export const iconNames = { green: 'Green', blue: 'Blue', amoled: 'Black', gray: 'Gray', violet: 'Violet', coral: 'Coral', amber: 'Amber', rose: 'Rose', aurora: 'Aurora', sunset: 'Sunset', ice: 'Ice', lime: 'Lime' };
 
 const color = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
@@ -12,10 +12,14 @@ export function cleanPreferences(input = {}) {
   if (color(input.secondary)) result.secondary = input.secondary;
   if (typeof input.glass === 'boolean') result.glass = input.glass;
   if (Array.isArray(input.saved)) result.saved = input.saved.filter(color).slice(0, 10);
+  if (Array.isArray(input.eqPresets)) result.eqPresets = cleanPresets(input.eqPresets);
   const eq = input.eq;
   if (typeof eq?.name === 'string' && (Object.hasOwn(presets, eq.name) || eq.name === 'Custom') &&
-      Array.isArray(eq.custom) && eq.custom.length === 5 && eq.custom.every(v => within(v, -12, 12))) {
+      validBands(eq.custom)) {
     result.eq = { enabled: eq.enabled === true, name: eq.name, custom: eq.custom };
+    if (eq.name === 'Custom' && result.eqPresets?.some(item => item.name === eq.selected && item.bands.every((v, i) => v === eq.custom[i]))) {
+      result.eq.selected = eq.selected;
+    }
   }
   if (typeof input.icon === 'string' && Object.hasOwn(iconNames, input.icon)) result.icon = input.icon;
   if (['en', 'ru'].includes(input.language)) result.language = input.language;
@@ -35,7 +39,7 @@ export function preferences() {
   const palette = read('colors');
   return cleanPreferences({
     primary: palette?.colors?.[0], secondary: palette?.colors?.[1], glass: palette?.glass,
-    saved: palette?.saved, eq: read('eq'), scale: read('scale'), autoplay: read('autoplay'),
+    saved: palette?.saved, eq: read('eq'), eqPresets: read('eqPresets'), scale: read('scale'), autoplay: read('autoplay'),
     shuffle: read('shuffle'), repeat: localStorage.getItem('undertone.repeat'),
     lead: read('lyricsLead'), icon: localStorage.getItem('undertone-app-icon'),
     language: localStorage.getItem('undertone-language')
@@ -51,6 +55,7 @@ export function storePreferences(value) {
   put('undertone.colors', p.primary && p.secondary ? JSON.stringify({
     colors: [p.primary, p.secondary], saved: p.saved, glass: p.glass
   }) : null);
+  put('undertone.eqPresets', JSON.stringify(p.eqPresets));
   put('undertone.eq', JSON.stringify(p.eq));
   put('undertone-language', p.language);
   put('undertone.autoplay', p.autoplay);
