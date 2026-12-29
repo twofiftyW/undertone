@@ -127,7 +127,13 @@ def dispatch(operation, args):
             try:
                 import spotify_api
                 reference = spotify_api.enrich(seed, cached)
-                result = cached("recording-match-v6", reference, lambda: match_recording(reference), 43200, force)
+                if args.get('rematch'):
+                    result = match_recording(reference, deep=True)
+                else:
+                    result = cached("recording-match-v6", reference, lambda: match_recording(reference), 43200, force)
+                    # Server metadata stays outside the public catalog cache.
+                    if not result.get('track'):
+                        result = server_match(reference, result)
                 if reference is not seed:
                     return {**result, 'spotify': {'title': reference['title'], 'artist': reference['artist']}}
                 return result
@@ -247,11 +253,56 @@ def personalized_home(args, force):
     return {'sections': sections}
 
 
-def match_recording(seed):
+def match_recording(seed, *, deep=False):
     try:
-        return monochrome.match_recording(seed, on_miss=musicbrainz_match)
+        result = monochrome.match_recording(seed, on_miss=rematch_miss if deep else musicbrainz_match)
     except ValueError as error:
-        return {'track': None, 'candidates': [], 'reason': str(error), 'error': True}
+        result = {'track': None, 'candidates': [], 'reason': str(error), 'error': True}
+    # Even a failed public search should not prevent a server match.
+    return server_match(seed, result) if deep and result.get('error') else result
+
+
+def server_match(seed, result):
+    """Use the same personal metadata source as manual search, never audio."""
+    import navidrome
+    title = monochrome._FEATURE.sub('', str(seed.get('title') or '')[:500]).strip()
+    config = navidrome.settings()
+    if not config or not title or not seed.get('artist'):
+        return result
+    try:
+        private = list(navidrome.songs(config, title[:240]))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return result
+    if not private:
+        return result
+    # Do not let a truncated public shortlist break a tie in either catalog.
+    server = monochrome.choose_recording(seed, private)
+    if not server['track']:
+        return result
+    return {**result, **server, 'error': False,
+            'candidates': monochrome.unique(server['candidates'] + result.get('candidates', []))[:6]}
+
+
+def rematch_miss(seed, result, candidates):
+    result = server_match(seed, result)
+    if result.get('track'):
+        return result
+    # Artist-first queries surface songs missing from the catalog's mixed search.
+    # Include the collaborator, but still verify the complete original credit.
+    title = monochrome._FEATURE.sub('', str(seed['title'])[:500]).strip()
+    credits = monochrome._CREDIT.split(str(seed['artist'])[:500].strip())
+    for artist in dict.fromkeys(credits[:2]):
+        if not artist:
+            continue
+        try:
+            more = monochrome.search(f'{artist} {title}')['tracks']
+        except ValueError:
+            continue
+        candidates = monochrome.unique(candidates + more)
+        result = monochrome.choose_recording(seed, candidates)
+        if result['track']:
+            return result
+    return musicbrainz_match(seed, result, candidates)
 
 
 def musicbrainz_match(seed, result, candidates):

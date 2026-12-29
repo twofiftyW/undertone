@@ -302,6 +302,8 @@
 .spotify-collection select { color:var(--text-soft); background:var(--surface-raised); border:1px solid #ffffff16; border-radius:5px; font:inherit; padding:7px; max-width:135px; }
 .unmatched-import { display:flex; flex-direction:column; text-align:left; width:100%; padding:10px 3px; border-bottom:1px solid var(--line); gap:5px; font-size:calc(12px * var(--ui-scale,1)); }
 .unmatched-import>span { color:var(--muted); font-size:calc(11px * var(--ui-scale,1)); }
+#rematch-review .unmatched-import { overflow-wrap:anywhere; }
+#rematch-review .unmatched-import:hover { background:var(--surface-raised); }
 .match-candidates { max-height:380px; overflow:auto; }
 .match-candidate { display:flex; align-items:center; gap:12px; text-align:left; width:100%; padding:10px 3px; border-bottom:1px solid var(--line); }
 .match-candidate .thumb { width:43px; height:43px; flex-shrink:0; }

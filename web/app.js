@@ -560,7 +560,7 @@ function rematchDialog() {
   const targets = rematchTargets(library, scope);
   openDialog(`${dialogTop(tr('Rematch songs'))}
     <p class="dialog-description"><strong>${h(name)} · ${h(countLabel(targets.size))}</strong></p>
-    <p class="dialog-description">${h(tr(targets.size ? 'Check imported songs again using their original titles and artists. Only clear matches will change, everywhere the song appears. Manual picks stay as they are.' : 'No imported songs to rematch here. Manual picks are skipped.'))}</p>
+    <p class="dialog-description">${h(tr(targets.size ? 'Check imported songs again using their original titles and artists. Clear matches update across your library. If several imports share a recording, only this selection changes. Manual picks are skipped.' : 'No imported songs to rematch here. Manual picks are skipped.'))}</p>
     <div class="dialog-buttons"><button class="secondary-btn" data-action="close-dialog">${h(tr(targets.size ? 'Cancel' : 'Close'))}</button>
     ${targets.size ? `<button class="primary-btn" id="start-rematch">${h(tr('Start rematch'))}</button>` : ''}</div>`, 'rematch-confirm');
   const start = dialog.querySelector('#start-rematch');
@@ -579,12 +579,46 @@ function cancelRematch() {
   rematch = null;
 }
 
+function rematchReport(name, targets, result, count) {
+  const lines = [tr('Updated: {count}', { count }), tr('Already matched: {count}', { count: result.unchanged })];
+  if (result.unresolved.length) lines.push(tr('No clear match: {count}', { count: result.unresolved.length }));
+  if (result.errors) lines.push(tr('Couldn’t check: {count}. Try again later.', { count: result.errors }));
+  if (result.found.size > count) lines.push(tr('Skipped after library changes: {count}', { count: result.found.size - count }));
+  const summary = lines.join(' · ');
+  if (!dialog.open || dialog.dataset.kind !== 'rematch') return toast(summary, 9000);
+  const rows = result.unresolved.filter(id => library.tracks[id]);
+  openDialog(`${dialogTop(tr('Rematch complete'))}
+    <p class="dialog-description"><strong>${h(name)} · ${h(countLabel(targets.size))}</strong></p>
+    <p class="dialog-description" role="status">${h(summary)}</p>
+    ${rows.length ? `<div class="import-errors"><h3>${h(tr('Review recordings'))}</h3>
+      <p>${h(tr('No clear match was found. Your current recordings were kept. Select a song to choose another recording.'))}</p>
+      <div id="rematch-review"></div></div>` : ''}
+    <div class="dialog-buttons"><button class="primary-btn" data-action="close-dialog">${h(tr('Close'))}</button></div>`, 'rematch-results');
+  const list = dialog.querySelector('#rematch-review');
+  if (!list) return;
+  let offset = 0;
+  function more() {
+    list.querySelector('[data-more]')?.remove();
+    const group = rows.slice(offset, offset + 40);
+    list.insertAdjacentHTML('beforeend', group.map(id => {
+      const seed = targets.get(id);
+      return `<button class="unmatched-import" data-action="change-recording" data-id="${h(id)}"><strong>${h(seed.title)}</strong><span>${h(seed.artist)}</span></button>`;
+    }).join(''));
+    offset += group.length;
+    if (offset < rows.length) {
+      list.insertAdjacentHTML('beforeend', `<button class="secondary-btn" data-more>${h(tr('Show more'))}</button>`);
+      list.querySelector('[data-more]').onclick = more;
+    }
+  }
+  more();
+}
+
 async function runRematch(scope, name, targets) {
   if (rematch) return;
   if (!storageReady) { toast(tr('Restart the app to reopen your library before making changes.')); return; }
   const job = rematch = { name, total: targets.size, checked: 0, controller: new AbortController() };
   rematchDialog();
-  let message;
+  let message, report;
   try {
     const result = await scanRecordings(targets, musicRequest, job.controller.signal, rematchProgress);
     if (!result || job !== rematch) return;
@@ -595,20 +629,20 @@ async function runRematch(scope, name, targets) {
       job.saving = true;
       const cancel = dialog.querySelector('[data-action="cancel-rematch"]');
       if (cancel) cancel.disabled = true;
-      const replacements = useSpotifyRecordings(changes, { rematch: true });
+      const replacements = useSpotifyRecordings(changes, { rematch: true, scope });
       await saveLibrary();
       return replacements.size;
     };
     const count = await (spotifyJob ? spotifyJob.withLibrary(apply) : apply());
-    message = tr('Recordings updated: {count} of {total}.', { count, total: targets.size });
-    if (result.errors) message += ' ' + tr('Couldn’t check: {count}. Try again later.', { count: result.errors });
+    report = () => rematchReport(name, targets, result, count);
   } catch (error) {
     message = tr(String(error.message || error));
   } finally {
     if (rematch === job) {
       rematch = null;
-      if (dialog.open && dialog.dataset.kind === 'rematch') closeDialog();
       if (job.saving) render();
+      if (report) report();
+      else if (dialog.open && dialog.dataset.kind === 'rematch') closeDialog();
       if (message) toast(message, 7000);
     }
   }
@@ -1970,8 +2004,10 @@ function useSpotifyRecordings(candidates, options) {
   for (const [oldId, id] of replacements) {
     tracks.delete(oldId);
     tracks.set(id, library.tracks[id]);
-    resolvedSpotifyTracks.set(oldId, id);
+    if (!library.tracks[oldId]) resolvedSpotifyTracks.set(oldId, id);
   }
+  // The full rematch render respects collection-specific replacements.
+  if (options?.rematch) return replacements;
   if (playlist() && playlistSearchQueries.get(page)?.trim()) {
     refreshPlaylistSearchResults();
     return replacements;

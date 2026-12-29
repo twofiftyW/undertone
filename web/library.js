@@ -164,8 +164,9 @@ export function appendSpotifyToPlaylist(playlist, additions) {
   }
 }
 
-export function replaceLibraryTracks(library, candidates, { correction = false, rematch = false } = {}) {
+export function replaceLibraryTracks(library, candidates, { correction = false, rematch = false, scope = 'library' } = {}) {
   const replacements = new Map();
+  const scoped = new Set();
   const manual = rematch && new Set(Object.values(library.recordingChoices || {}));
   for (const [oldId, suggestion] of candidates) {
     const original = library.tracks[oldId];
@@ -177,9 +178,14 @@ export function replaceLibraryTracks(library, candidates, { correction = false, 
     const chosen = sources.map(id => library.recordingChoices?.[id]).find(id => library.tracks[id]);
     const candidate = !correction && chosen ? library.tracks[chosen] : suggestion;
     const existing = library.tracks[candidate.id];
-    const spotifyUris = [...new Set([...(existing?.spotifyUris || []), ...(original.spotifyUris || []),
+    // Older imports sometimes collapsed unrelated songs into one catalog ID.
+    // Never redirect other collections or copy all their aliases on a scoped repair.
+    const split = rematch && scope !== 'library' && sources.length > 1;
+    if (split) scoped.add(oldId);
+    const spotifyUris = [...new Set([...(existing?.spotifyUris || []), ...(split ? [] : original.spotifyUris || []),
       ...(candidate.spotifyUris || []), original.importRecord?.uri].filter(Boolean))];
-    const inheritedIds = original.spotifyImportIds || [];
+    const inheritedIds = split && (original.importRecord.uri || original.spotifyImportIds?.length !== 1)
+      ? [] : original.spotifyImportIds || [];
     const spotifyImportIds = [...inheritedIds, ...(candidate.spotifyImportIds || [])];
     if (original.source === 'unmatched' && !original.importRecord?.uri) spotifyImportIds.push(oldId);
     const track = savedTrackMetadata({ ...candidate, spotifyUris, spotifyImportIds,
@@ -192,7 +198,7 @@ export function replaceLibraryTracks(library, candidates, { correction = false, 
       for (const source of sources) choices[source] = candidate.id;
     }
     library.tracks[candidate.id] = track;
-    if (oldId !== candidate.id) {
+    if (!split && oldId !== candidate.id) {
       if (library.downloads?.[oldId]) {
         const { importRecord, spotifyImportIds, spotifyUris, ...downloaded } = original;
         library.tracks[oldId] = downloaded;
@@ -201,11 +207,11 @@ export function replaceLibraryTracks(library, candidates, { correction = false, 
     replacements.set(oldId, candidate.id);
   }
   if (replacements.size) {
-    const remap = id => replacements.get(id) || id;
-    library.liked = [...new Set(library.liked.map(remap))];
-    library.recent = [...new Set(library.recent.map(remap))];
+    const remap = collection => id => scoped.has(id) && scope !== collection ? id : replacements.get(id) || id;
+    library.liked = [...new Set(library.liked.map(remap('liked')))];
+    library.recent = [...new Set(library.recent.map(remap('recent')))];
     for (const playlist of library.playlists) {
-      if (playlist.trackIds.some(id => replacements.has(id))) playlist.trackIds = playlist.trackIds.map(remap);
+      if (playlist.trackIds.some(id => replacements.has(id))) playlist.trackIds = playlist.trackIds.map(remap(`playlist:${playlist.id}`));
     }
   }
   return replacements;

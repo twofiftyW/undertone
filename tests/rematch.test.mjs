@@ -98,3 +98,34 @@ test('reuse a recording already saved for the same import, without chaining two 
   replaceLibraryTracks(library, changes, { rematch: true });
   assert.deepEqual(library.liked, [correct.id, 'picked', 'local', 'normal']);
 });
+
+test('rematch reports unchanged, unresolved and failed checks separately', async () => {
+  const targets = new Map(['changed', 'same', 'miss', 'error'].map(id => [id, seed]));
+  const result = await scanRecordings(targets, async (op, args) => {
+    assert.equal(args.rematch, true);
+    return { matches: [{ track: correct }, { track: { id: 'same' } }, { track: null }, { error: true }] };
+  }, new AbortController().signal, () => {});
+  assert.deepEqual(result.unresolved, ['miss']);
+  assert.equal(result.unchanged, 1);
+  assert.equal(result.found.size, 1);
+  assert.equal(result.errors, 1);
+});
+
+test('repairing collapsed imports does not relabel unrelated collections or transfer other song IDs', () => {
+  for (const scope of ['liked', 'playlist:a']) {
+    const library = fixture();
+    library.tracks.wrong.spotifyUris.push('spotify:track:other');
+    library.tracks.wrong.spotifyImportIds = ['export:other'];
+    library.playlists[1].trackIds.push('wrong');
+    const previous = structuredClone(library.tracks.wrong);
+    replaceLibraryTracks(library, [['wrong', correct]], { rematch: true, scope });
+    assert.deepEqual(library.tracks.wrong, previous);
+    assert.equal(library.liked[0], scope === 'liked' ? correct.id : 'wrong');
+    const expected = scope === 'playlist:a' ? correct.id : 'wrong';
+    assert.deepEqual(library.playlists[0].trackIds.slice(-2), [expected, expected]);
+    assert.equal(library.playlists[1].trackIds.at(-1), 'wrong');
+    assert.deepEqual(library.tracks[correct.id].spotifyUris, [seed.uri]);
+    assert.deepEqual(library.tracks[correct.id].spotifyImportIds, []);
+    assert.deepEqual(library.recent, ['wrong']);
+  }
+});

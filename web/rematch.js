@@ -22,21 +22,24 @@ export function rematchTargets(library, scope) {
 export async function scanRecordings(targets, request, signal, progress) {
   const entries = [...targets];
   const found = new Map();
-  let errors = 0;
+  const unresolved = [];
+  let errors = 0, unchanged = 0;
   // The shared catalog supports at most eight lookups per request.
   for (let i = 0; i < entries.length; i += 8) {
     if (signal.aborted) return null;
     const batch = entries.slice(i, i + 8);
-    const { matches } = await request('match', { tracks: batch.map(([, seed]) => seed), force: true, includeCandidates: false });
+    const { matches } = await request('match', { tracks: batch.map(([, seed]) => seed), force: true, rematch: true, includeCandidates: false });
     if (signal.aborted) return null;
     for (const [index, [id]] of batch.entries()) {
       const result = matches?.[index];
       if (!result || result.error) errors++;
-      else if (result.track?.id && result.track.id !== id) found.set(id, result.track);
+      else if (!result.track?.id) unresolved.push(id);
+      else if (result.track.id === id) unchanged++;
+      else found.set(id, result.track);
     }
     progress(i + batch.length);
   }
-  return { found, errors };
+  return { found, errors, unchanged, unresolved };
 }
 
 function sameSeed(a, b) {
