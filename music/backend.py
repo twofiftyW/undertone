@@ -1,4 +1,4 @@
-"""Shared catalog for Monochrome and Navidrome."""
+"""Shared catalog for Monochrome, Navidrome and YouTube."""
 from __future__ import annotations
 import concurrent.futures
 import hashlib
@@ -13,6 +13,7 @@ import time
 engine_directory = Path(__file__).resolve().parent
 sys.path[:0] = [str(engine_directory / "vendor"), str(engine_directory)]
 import monochrome
+import musicbrainz
 
 CACHE = Path(os.environ.get("UNDERTONE_CACHE_DIR", Path.home() / ".cache/undertone/catalog"))
 MATCH_BATCH = 8
@@ -23,10 +24,12 @@ def cached(kind, args, fetch, ttl=3600, force=False):
     key = hashlib.sha256(json.dumps([kind, args], sort_keys=True).encode()).hexdigest()
     directory = CACHE
     limit = 200
-    if kind == 'recording-match-v5':
+    if kind == 'mirror-cover':
+        directory = CACHE / kind
+    elif kind in ('recording-match-v6', 'musicbrainz-v1', 'spotify-track-v1', 'youtube-match-v1'):
         # A single supported Spotify export can contain 20,000 distinct recordings.
         # Keep their results apart from the small browse cache and prune one bucket at a time.
-        directory = CACHE / 'recordings' / key[:2]
+        directory = CACHE / ('recordings' if kind == 'recording-match-v6' else kind) / key[:2]
         limit = 100
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (key + ".json")
@@ -40,7 +43,7 @@ def cached(kind, args, fetch, ttl=3600, force=False):
             except (OSError, ValueError):
                 pass
     result = fetch()
-    if isinstance(result, dict) and result.get('error'):
+    if isinstance(result, dict) and (result.get('error') or result.get('incomplete')):
         return result
     with tempfile.NamedTemporaryFile(mode='w', dir=directory, suffix='.tmp', delete=False, encoding='utf-8') as output:
         temporary = Path(output.name)
@@ -68,12 +71,15 @@ def dispatch(operation, args):
     query = str(args.get("query") or "").strip()[:300]
     ident = str(args.get("id") or args.get("seed") or "")
     force = bool(args.get("force"))
+    if operation == 'spotify_metadata':
+        import spotify_api
+        return spotify_api.configure(args)
     if operation == 'playback_session':
         return monochrome.playback_session(args.get('token'))
     if operation == 'navidrome':
         import navidrome
         if args.get('cover'):
-            return navidrome.cover(args['cover'])
+            return navidrome.cover(args['cover'], cover_id=args.get('coverId'))
         if args.get('prefer'):
             return navidrome.prefer(args['track'])
         if args.get('search'):
@@ -112,7 +118,7 @@ def dispatch(operation, args):
         return yandex_import.public_playlist(str(args.get('url') or ''))
     if operation == "spotify_url":
         import spotify_import
-        return spotify_import.from_url(str(args.get("url") or ""))
+        return spotify_import.from_url(str(args.get("url") or ""), cached=cached)
     if operation == "match":
         seeds = args.get("tracks") or []
         if not isinstance(seeds, list) or len(seeds) > MATCH_BATCH:
@@ -121,7 +127,20 @@ def dispatch(operation, args):
             if not isinstance(seed, dict):
                 return {"track": None, "candidates": [], "reason": "Invalid recording metadata"}
             try:
-                return cached("recording-match-v5", seed, lambda: match_recording(seed), 43200, force)
+                import spotify_api
+                reference = spotify_api.enrich(seed, cached)
+                if args.get('rematch'):
+                    result = match_recording(reference, deep=True)
+                else:
+                    result = cached("recording-match-v6", reference, lambda: match_recording(reference), 43200, force)
+                    # Server metadata stays outside the public catalog cache.
+                    if not result.get('track'):
+                        result = server_match(reference, result)
+                if not result.get('track') and not args.get('catalogOnly'):
+                    result = youtube_match(reference, result, force=force or bool(args.get('rematch')))
+                if reference is not seed:
+                    return {**result, 'spotify': {'title': reference['title'], 'artist': reference['artist']}}
+                return result
             except ValueError as error:
                 return {"track": None, "candidates": [], "reason": str(error), "error": True}
         unique = {json.dumps(seed, sort_keys=True): seed for seed in seeds}
@@ -139,6 +158,9 @@ def dispatch(operation, args):
     if operation == "search":
         if not query:
             return {"tracks": [], "artists": [], "albums": []}
+        if args.get('source') == 'youtube':
+            import youtube_audio
+            return cached('youtube-audio-v1', query, lambda: youtube_audio.search(query), 1800, force)
         def lookup():
             try:
                 result = monochrome.search(query)
@@ -181,6 +203,9 @@ def dispatch(operation, args):
             raise ValueError("Choose a recording to start an artist mix")
         return cached("mono-mix-v1", seed["id"], lambda: monochrome.recommendations(seed), 1800, force)
     if operation == "resolve":
+        if args.get('source') == 'youtube':
+            import youtube_audio
+            return youtube_audio.playback(ident, buffered=args.get('buffered') is True)
         recording = args.get("track") or {}
         if args.get("source") == "navidrome":
             import navidrome
@@ -238,12 +263,92 @@ def personalized_home(args, force):
     return {'sections': sections}
 
 
-def match_recording(seed):
+def match_recording(seed, *, deep=False):
     try:
-        result = monochrome.match_recording(seed)
+        result = monochrome.match_recording(seed, on_miss=rematch_miss if deep else musicbrainz_match)
     except ValueError as error:
         result = {'track': None, 'candidates': [], 'reason': str(error), 'error': True}
-    return result
+    # Even a failed public search should not prevent a server match.
+    return server_match(seed, result) if deep and result.get('error') else result
+
+
+def youtube_match(seed, result, *, force=False):
+    """Try YouTube only after the public and personal catalogs miss."""
+    import youtube_audio
+    title = monochrome._FEATURE.sub('', str(seed.get('title') or '')[:500]).strip()
+    artist = str(seed.get('artist') or '')[:500].strip()
+    if not title or not artist or not isinstance(seed.get('title'), str) or not isinstance(seed.get('artist'), str):
+        return result
+    query = f'{title[:180]} {artist[:119]}'
+    try:
+        hits = cached('youtube-match-v1', query, lambda: youtube_audio.search(query), 1800, force)
+        track = youtube_audio.choose_recording(seed, hits['tracks'])
+    except (OSError, ValueError):
+        # Do not pause a whole import or cache a failed provider lookup as a miss.
+        return result
+    if not track:
+        return result
+    return {**result, 'track': track, 'reason': '', 'error': False,
+            'candidates': [track, *result.get('candidates', [])[:5]]}
+
+
+def server_match(seed, result):
+    """Use the same personal metadata source as manual search, never audio."""
+    import navidrome
+    title = monochrome._FEATURE.sub('', str(seed.get('title') or '')[:500]).strip()
+    config = navidrome.settings()
+    if not config or not title or not seed.get('artist'):
+        return result
+    try:
+        private = list(navidrome.songs(config, title[:240]))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return result
+    if not private:
+        return result
+    # Do not let a truncated public shortlist break a tie in either catalog.
+    server = monochrome.choose_recording(seed, private)
+    if not server['track']:
+        return result
+    return {**result, **server, 'error': False,
+            'candidates': monochrome.unique(server['candidates'] + result.get('candidates', []))[:6]}
+
+
+def rematch_miss(seed, result, candidates):
+    result = server_match(seed, result)
+    if result.get('track'):
+        return result
+    # Artist-first queries surface songs missing from the catalog's mixed search.
+    # Include the collaborator, but still verify the complete original credit.
+    title = monochrome._FEATURE.sub('', str(seed['title'])[:500]).strip()
+    credits = monochrome._CREDIT.split(str(seed['artist'])[:500].strip())
+    for artist in dict.fromkeys(credits[:2]):
+        if not artist:
+            continue
+        try:
+            more = monochrome.search(f'{artist} {title}')['tracks']
+        except ValueError:
+            continue
+        candidates = monochrome.unique(candidates + more)
+        result = monochrome.choose_recording(seed, candidates)
+        if result['track']:
+            return result
+    return musicbrainz_match(seed, result, candidates)
+
+
+def musicbrainz_match(seed, result, candidates):
+    text = musicbrainz.query(seed)
+    if not text:
+        return result
+    # Busy or unavailable metadata services should neither pause an import
+    # nor leave a twelve-hour negative entry in the recording cache.
+    try:
+        data = cached('musicbrainz-v1', text, lambda: musicbrainz.fetch(CACHE, text), 86400)
+    except OSError:
+        return {**result, 'incomplete': True}
+    if data.get('error'):
+        return {**result, 'incomplete': True}
+    recording = musicbrainz.identify(seed, data['recordings'])
+    return musicbrainz.refine(seed, result, candidates, recording) if recording else result
 
 
 if __name__ == "__main__":

@@ -11,10 +11,12 @@ from bootstrap import ROOT, TOOLS, environment
 
 if __name__ == "__main__":
     vendor = ROOT / "music/vendor"
-    if not all((vendor / name).is_dir() for name in ("requests", "mutagen")):
+    requirements = ROOT / "music/requirements.txt"
+    pins = [line.replace("-", "_").replace("==", "-") for line in requirements.read_text().splitlines() if "==" in line]
+    if not all((vendor / (pin + ".dist-info")).is_dir() for pin in pins):
         uv = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
         installer = [uv, "pip", "install", "--python", sys.executable] if Path(uv).is_file() else [sys.executable, "-m", "pip", "install"]
-        subprocess.run([*installer, "--target", str(vendor), "-r", str(ROOT / "music/requirements.txt")], check=True)
+        subprocess.run([*installer, "--target", str(vendor), "-r", str(requirements)], check=True)
     env = environment() if (TOOLS / "cargo/bin/cargo").exists() else os.environ.copy()
     env.setdefault("CARGO_BUILD_JOBS", "4")
     node = shutil.which("node") or str(Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node")
@@ -30,7 +32,7 @@ if __name__ == "__main__":
     if engine.exists():
         shutil.rmtree(engine)
     engine.mkdir()
-    for name in ("backend.py", "monochrome.py", "navidrome.py", "lyrics.py", "offline.py", "audio_tags.py", "spotify_import.py", "yandex_import.py", "spotify_job.py",
+    for name in ("backend.py", "monochrome.py", "musicbrainz.py", "youtube_audio.py", "navidrome.py", "lyrics.py", "offline.py", "audio_tags.py", "spotify_import.py", "spotify_api.py", "yandex_import.py", "spotify_job.py",
                  "desktop_spotify.py", "desktop_import_notification.py", "device_sync.py", "updates.py", "requirements.txt"):
         shutil.copy2(ROOT / "music" / name, engine / name)
     shutil.copytree(vendor, engine / "vendor", ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "ytmusicapi", "ytmusicapi-*.dist-info"))

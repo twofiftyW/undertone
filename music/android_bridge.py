@@ -6,7 +6,7 @@ import re
 
 ROOT = None
 IMPORTS = None
-OPERATIONS = {'search', 'yandex_url', 'artist', 'discography', 'album', 'recommendations', 'resolve', 'home', 'match', 'spotify_url', 'lyrics', 'navidrome', 'playback_session'}
+OPERATIONS = {'search', 'yandex_url', 'artist', 'discography', 'album', 'recommendations', 'resolve', 'home', 'match', 'spotify_url', 'spotify_metadata', 'lyrics', 'navidrome', 'playback_session'}
 
 
 def configure(files, cache):
@@ -72,7 +72,7 @@ def dispatch(operation, args):
             if data:
                 return {'image': base64.b64encode(data).decode('ascii')}
         if source == 'navidrome':
-            uri = navidrome.cover(ident)
+            uri = navidrome.cover(ident, cover_id=track.get('coverId'))
             return {'image': uri.split(',', 1)[1] if uri else ''}
         image = audio_tags.artwork(track, None)
         return {'image': base64.b64encode(image[1]).decode('ascii') if image else ''}
@@ -97,7 +97,8 @@ def dispatch(operation, args):
             import navidrome
             if result := navidrome.prefer(track):
                 return result
-        return backend.dispatch('resolve', {'id': track.get('remoteId'), 'source': track.get('source'), 'track': track})
+        return backend.dispatch('resolve', {'id': track.get('remoteId'), 'source': track.get('source'),
+                                            'track': track, 'buffered': args.get('buffered') is True})
     if operation == 'parse_spotify':
         token = args.get('token', '')
         if not re.fullmatch(r'[a-f0-9]{32}', token):

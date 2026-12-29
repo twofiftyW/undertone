@@ -253,13 +253,18 @@ test('file drags use the browser format in both interface languages', () => {
   } finally { setLanguage(before); }
 });
 
-test('retired songs only play from a previous download', async () => {
+test('YouTube plays previous downloads before contacting the provider', async () => {
   const song = { source: 'youtube', remoteId: 'ao4RCon11eY' };
-  const lookup = () => assert.fail('Retired catalog accessed');
+  const lookup = () => assert.fail('Offline playback tried the internet');
   const native = { invoke: async () => ({ nativePath: 'old.m4a' }) };
   assert.equal((await resolveCatalogAudio(song, native, lookup)).url, 'old.m4a');
-  await assert.rejects(resolveCatalogAudio(song, null, lookup), /another recording/);
-  assert.equal(canDownload(song), false);
+  assert.equal(await resolveCatalogAudio(song, null, lookup, false, true), null);
+  assert.equal(await resolveCatalogAudio(song, null, (op, args) => {
+    assert.equal(op, 'resolve');
+    assert.equal(args.source, 'youtube');
+    return args.id;
+  }), song.remoteId);
+  assert.equal(canDownload(song), true);
 });
 
 test("discography category filters and sorting leave the source collection intact", () => {
@@ -544,8 +549,8 @@ test('downloaded songs resolve from the device without resolving an internet str
   assert.equal(resolved.offline, true);
   assert.equal(canDownload(track), true);
   assert.equal(canDownload({ ...track, source: 'unmatched' }), false);
-  assert.equal(canDownload({ source: 'youtube', kind: 'song', remoteId: 'ao4RCon11eY' }), false);
-  assert.equal(canDownload({ source: 'youtube', kind: 'video', remoteId: 'ao4RCon11eY' }), false);
+  assert.equal(canDownload({ source: 'youtube', kind: 'song', remoteId: '../invalid' }), false);
+  assert.equal(canDownload({ source: 'youtube', kind: 'video', remoteId: 'ao4RCon11eY' }), true);
 });
 
 test('a Monochrome cache miss resolves through the playback session, with offline-only playback and other sources preserved', async () => {
@@ -912,4 +917,27 @@ test('a manual correction remaps playlist and likes while retaining the download
   assert.deepEqual(library.tracks[correct.id].spotifyUris, previous.spotifyUris);
   assert.equal(library.downloads[previous.id].nativePath, '/saved/old.m4a');
   assert.equal(library.tracks[previous.id].spotifyUris, undefined);
+});
+
+test('Navidrome cover IDs survive sync but private images and keys do not', async () => {
+  const { accountSnapshot } = await import('../web/account-library.js');
+  const { coverCollage } = await import('../web/covers.js');
+  const track = { id: 'navidrome:abc', source: 'navidrome', remoteId: 'abc', title: 'Title', artist: 'Artist',
+    coverId: 'al-art', artwork: 'data:image/png;base64,private', apiKey: 'secret' };
+  const snapshot = accountSnapshot({ liked: [track.id], tracks: { [track.id]: track } });
+  assert.doesNotMatch(JSON.stringify(snapshot), /private|secret/);
+  assert.equal(snapshot.tracks[track.id].coverId, 'al-art');
+  assert.match(coverCollage({ tracks: [snapshot.tracks[track.id]] }), /data-cover-id="al-art"/);
+});
+
+test('restore the canonical YouTube video ID before checking device storage', async () => {
+  const { supportedRecording } = await import('../web/library.js');
+  const song = supportedRecording({ id: 'youtube:abcd-E_0123', source: 'youtube', remoteId: 'old' });
+  const native = { invoke: async (name, args) => {
+    assert.equal(name, 'offline_file');
+    assert.deepEqual(args, { id: 'abcd-E_0123', source: 'youtube' });
+    return { nativePath: 'saved.m4a' };
+  } };
+  const result = await resolveCatalogAudio(song, native, () => assert.fail('requested stream'), true);
+  assert.equal(result.url, 'saved.m4a');
 });

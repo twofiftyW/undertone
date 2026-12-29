@@ -16,6 +16,10 @@ export function savedTrackMetadata(track, previous) {
 
 // Preserve library references to retired catalogs without keeping their media URLs.
 export function supportedRecording(track) {
+  // Older builds kept the YouTube ID but converted non-downloaded tracks to placeholders.
+  if (['unmatched', 'youtube'].includes(track?.source) && /^youtube:[A-Za-z0-9_-]{11}$/.test(track.id)) {
+    return { ...track, source: 'youtube', kind: 'song', remoteId: track.id.slice(8) };
+  }
   if (!track?.source || ['local', 'youtube', 'monochrome', 'navidrome', 'unmatched'].includes(track.source)) return track;
   const { id, title, artist, duration, isrc, spotifyUris, spotifyImportIds } = track;
   const album = track.album?.title || '';
@@ -25,20 +29,18 @@ export function supportedRecording(track) {
 }
 
 export function canDownload(track) {
-  return track?.source === 'navidrome' && /^[A-Za-z0-9_-]{1,96}$/.test(track.remoteId || '') ||
+  return track?.source === 'youtube' && /^[A-Za-z0-9_-]{11}$/.test(track.remoteId || '') ||
+    track?.source === 'navidrome' && /^[A-Za-z0-9_-]{1,96}$/.test(track.remoteId || '') ||
     track?.source === 'monochrome' && /^\d{17,20}$/.test(String(track.remoteId));
 }
 
 // Check the device before resolving a network stream, including after a restart.
 export async function resolveCatalogAudio(track, native, request, force = false, offlineOnly = false) {
-  if (canDownload(track) || track.source === 'youtube') {
-    if (native) {
-      const file = await native.invoke('offline_file', { id: track.remoteId, source: track.source });
-      if (file) return { ...file, url: file.nativePath, offline: true };
-    }
+  if (native && canDownload(track)) {
+    const file = await native.invoke('offline_file', { id: track.remoteId, source: track.source });
+    if (file) return { ...file, url: file.nativePath, offline: true };
   }
   if (offlineOnly) return null;
-  if (track.source === 'youtube') throw new Error('Choose another recording.');
   return request('resolve', { id: track.remoteId, source: track.source, track, force });
 }
 
@@ -164,20 +166,28 @@ export function appendSpotifyToPlaylist(playlist, additions) {
   }
 }
 
-export function replaceLibraryTracks(library, candidates, { correction = false } = {}) {
+export function replaceLibraryTracks(library, candidates, { correction = false, rematch = false, scope = 'library' } = {}) {
   const replacements = new Map();
+  const scoped = new Set();
+  const manual = rematch && new Set(Object.values(library.recordingChoices || {}));
   for (const [oldId, suggestion] of candidates) {
     const original = library.tracks[oldId];
     // Late automatic results cannot replace a recording the user already corrected.
-    if (!original || (correction ? !['monochrome', 'youtube', 'navidrome', 'unmatched'].includes(original.source)
-                                 : original.source !== 'unmatched' || !original.importRecord)) continue;
+    if (!original || !['monochrome', 'youtube', 'navidrome', 'unmatched'].includes(original.source)) continue;
+    if (!correction && (!original.importRecord || (!rematch && original.source !== 'unmatched'))) continue;
     const sources = importSources(original);
+    if (rematch && (manual.has(oldId) || sources.some(id => library.recordingChoices?.[id]))) continue;
     const chosen = sources.map(id => library.recordingChoices?.[id]).find(id => library.tracks[id]);
     const candidate = !correction && chosen ? library.tracks[chosen] : suggestion;
     const existing = library.tracks[candidate.id];
-    const spotifyUris = [...new Set([...(existing?.spotifyUris || []), ...(original.spotifyUris || []),
+    // Older imports sometimes collapsed unrelated songs into one catalog ID.
+    // Never redirect other collections or copy all their aliases on a scoped repair.
+    const split = rematch && scope !== 'library' && sources.length > 1;
+    if (split) scoped.add(oldId);
+    const spotifyUris = [...new Set([...(existing?.spotifyUris || []), ...(split ? [] : original.spotifyUris || []),
       ...(candidate.spotifyUris || []), original.importRecord?.uri].filter(Boolean))];
-    const inheritedIds = original.spotifyImportIds || [];
+    const inheritedIds = split && (original.importRecord.uri || original.spotifyImportIds?.length !== 1)
+      ? [] : original.spotifyImportIds || [];
     const spotifyImportIds = [...inheritedIds, ...(candidate.spotifyImportIds || [])];
     if (original.source === 'unmatched' && !original.importRecord?.uri) spotifyImportIds.push(oldId);
     const track = savedTrackMetadata({ ...candidate, spotifyUris, spotifyImportIds,
@@ -190,7 +200,7 @@ export function replaceLibraryTracks(library, candidates, { correction = false }
       for (const source of sources) choices[source] = candidate.id;
     }
     library.tracks[candidate.id] = track;
-    if (oldId !== candidate.id) {
+    if (!split && oldId !== candidate.id) {
       if (library.downloads?.[oldId]) {
         const { importRecord, spotifyImportIds, spotifyUris, ...downloaded } = original;
         library.tracks[oldId] = downloaded;
@@ -199,11 +209,11 @@ export function replaceLibraryTracks(library, candidates, { correction = false }
     replacements.set(oldId, candidate.id);
   }
   if (replacements.size) {
-    const remap = id => replacements.get(id) || id;
-    library.liked = [...new Set(library.liked.map(remap))];
-    library.recent = [...new Set(library.recent.map(remap))];
+    const remap = collection => id => scoped.has(id) && scope !== collection ? id : replacements.get(id) || id;
+    library.liked = [...new Set(library.liked.map(remap('liked')))];
+    library.recent = [...new Set(library.recent.map(remap('recent')))];
     for (const playlist of library.playlists) {
-      if (playlist.trackIds.some(id => replacements.has(id))) playlist.trackIds = playlist.trackIds.map(remap);
+      if (playlist.trackIds.some(id => replacements.has(id))) playlist.trackIds = playlist.trackIds.map(remap(`playlist:${playlist.id}`));
     }
   }
   return replacements;

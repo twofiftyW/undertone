@@ -1,6 +1,11 @@
 import { escapeHTML as h } from './core.js';
 import { tr } from './i18n.js';
 
+export function serverCover(track, fallback) {
+  if (track?.source !== 'navidrome' || !track.remoteId) return fallback;
+  return `<server-cover data-remote-id="${h(track.remoteId)}" data-cover-id="${h(track.coverId || '')}">${fallback}</server-cover>`;
+}
+
 export function coverSongs(album) {
   return (album?.coverTracks?.length ? album.coverTracks : album?.tracks || []).slice(0, 4);
 }
@@ -14,6 +19,6 @@ export function coverCollage(album) {
     const title = song.title || album.title || '♪';
     let hash = 0;
     for (const c of title) hash = (hash * 31 + c.codePointAt(0)) | 0;
-    return `<span class="cover-tile" style="--tile-hue:${Math.abs(hash) % 360}">${song.artwork ? `<img class="cover" data-cover src="${h(song.artwork)}" alt="" loading="lazy">` : `<span>${h(title.slice(0, 2).toLocaleUpperCase())}</span>`}</span>`;
+    return `<span class="cover-tile" style="--tile-hue:${Math.abs(hash) % 360}">${song.artwork ? `<img class="cover" data-cover src="${h(song.artwork)}" alt="" loading="lazy">` : serverCover(song, `<span>${h(title.slice(0, 2).toLocaleUpperCase())}</span>`)}</span>`;
   }).join('')}</span>`;
 }

@@ -92,6 +92,45 @@ class ServerTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 navidrome.post(account, 'ping')
 
+    def test_cover_identifier_and_legacy_fallback(self):
+        data = b'\xff\xd8\xffsample'
+        with patch.object(navidrome, 'call', return_value={'searchResult3': {'song': [dict(self.song, coverArt='dc-record:1')]}}):
+            track, = navidrome.songs(self.config, 'Blue')
+            self.assertEqual(track['coverId'], 'dc-record:1')
+        with patch.object(navidrome, 'settings', return_value=self.config), patch.object(navidrome, 'post') as post:
+            response = post.return_value.__enter__.return_value
+            response.status_code = 200
+            response.raw.read.side_effect = [data, b'{"error":"missing"}', data]
+            current = backend.dispatch('navidrome', {'cover': 'xyz', 'coverId': track['coverId']})
+            self.assertTrue(current.startswith('data:image/jpeg;base64,'))
+            self.assertEqual(current, backend.dispatch('navidrome', {'cover': 'xyz', 'coverId': '../invalid'}))
+            self.assertEqual([c.kwargs['id'] for c in post.call_args_list], ['dc-record:1', 'xyz', 'mf-xyz'])
+
+    def test_download_art_does_not_require_a_server(self):
+        self.root.mkdir()
+        (self.root / 'nav-xyz.flac').write_bytes(b'fLaC' + bytes(32))
+        with patch('audio_tags.embedded_picture', return_value=b'\x89PNG\r\n\x1a\nsample'), \
+                patch.object(navidrome, 'post', side_effect=AssertionError('unexpected network request')):
+            uri = backend.dispatch('navidrome', {'cover': 'xyz'})
+            self.assertTrue(uri.startswith('data:image/png;base64,'))
+
+    def test_cover_for_exact_local_mirror_survives_offline(self):
+        self.root.mkdir()
+        data = b'1234ftyp' + bytes(32)
+        (self.root / 'nav-xyz.m4a').write_bytes(data)
+        original = self.root / 'youtube-abcd-E_0123.m4a'
+        original.write_bytes(data[:-1] + b'x')
+        with patch.object(backend, 'CACHE', self.root.parent / 'cache'), \
+                patch('audio_tags.catalog_cover', return_value=b'\xff\xd8\xffsample') as fetch:
+            self.assertIsNone(navidrome.cover('xyz'))
+            fetch.assert_not_called()
+            original.write_bytes(data)
+            image = navidrome.cover('xyz')
+            self.assertTrue(image.startswith('data:image/jpeg;base64,'))
+            original.unlink()
+            self.assertEqual(navidrome.cover('xyz'), image)
+            fetch.assert_called_once_with('https://i.ytimg.com/vi/abcd-E_0123/hqdefault.jpg')
+
     def test_matching(self):
         with patch('navidrome.songs', return_value=[self.track]):
             self.assertIs(navidrome.match(self.config, self.track), self.track)

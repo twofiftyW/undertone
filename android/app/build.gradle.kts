@@ -10,8 +10,8 @@ android {
         applicationId = "personal.undertone.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 31
-        versionName = "0.1.9-beta"
+        versionCode = 32
+        versionName = "0.2.0-beta"
         testInstrumentationRunner = "personal.undertone.player.EngineInstrumentation"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
@@ -32,6 +32,7 @@ chaquopy {
         pip {
             install("requests==2.34.2")
             install("mutagen==1.48.1")
+            install("yt-dlp==2026.12.12")
         }
     }
     sourceSets.getByName("main") {
