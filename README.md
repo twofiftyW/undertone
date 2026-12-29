@@ -74,6 +74,8 @@ On Windows and Linux, Spotify matching continues after you minimize or close the
 
 Imports search by title first, then narrow the search with the lead artist. An uncertain suggestion stays unmatched. Select **Choose recording** on the row or open a song’s menu → **Change recording** to search and pick the right version. Manual choices for imports sync with your account and are remembered even if you remove and later reimport the song. Older matches are not silently replaced.
 
+To recheck past imports, select **Your library → Rematch songs** or use **Rematch songs** in Liked songs or an individual playlist. Confirm the number of songs, then choose **Start rematch**. The app checks original import details again, including songs with earlier automatic matches. You can hide the progress panel or cancel before saving. Clear matches update all occurrences of the song in your library. Manual picks, local files and uncertain results stay as they are.
+
 Import and download jobs continue in the background on desktop and Android. Download jobs fetch several songs at a time and show progress in Downloads.
 
 Public Spotify playlist links are a best-effort alternative. Spotify may expose only a preview or no track list at all. The dialog labels preview imports; use an export for a complete playlist. Liked Songs and private collections require an export file. This import flow does not require configuring a Spotify developer app, and it does not copy Spotify’s encrypted audio files.

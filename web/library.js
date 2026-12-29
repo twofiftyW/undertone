@@ -164,14 +164,16 @@ export function appendSpotifyToPlaylist(playlist, additions) {
   }
 }
 
-export function replaceLibraryTracks(library, candidates, { correction = false } = {}) {
+export function replaceLibraryTracks(library, candidates, { correction = false, rematch = false } = {}) {
   const replacements = new Map();
+  const manual = rematch && new Set(Object.values(library.recordingChoices || {}));
   for (const [oldId, suggestion] of candidates) {
     const original = library.tracks[oldId];
     // Late automatic results cannot replace a recording the user already corrected.
-    if (!original || (correction ? !['monochrome', 'youtube', 'navidrome', 'unmatched'].includes(original.source)
-                                 : original.source !== 'unmatched' || !original.importRecord)) continue;
+    if (!original || !['monochrome', 'youtube', 'navidrome', 'unmatched'].includes(original.source)) continue;
+    if (!correction && (!original.importRecord || (!rematch && original.source !== 'unmatched'))) continue;
     const sources = importSources(original);
+    if (rematch && (manual.has(oldId) || sources.some(id => library.recordingChoices?.[id]))) continue;
     const chosen = sources.map(id => library.recordingChoices?.[id]).find(id => library.tracks[id]);
     const candidate = !correction && chosen ? library.tracks[chosen] : suggestion;
     const existing = library.tracks[candidate.id];

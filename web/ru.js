@@ -1,4 +1,13 @@
 export const russian = {
+  "Hide": "Скрыть",
+  "Close": "Закрыть",
+  "Rematch songs": "Подобрать заново",
+  "Rematching songs": "Подбираем записи заново",
+  "Check imported songs again using their original titles and artists. Only clear matches will change, everywhere the song appears. Manual picks stay as they are.": "Проверим импортированные треки по исходным названиям и исполнителям. При точном совпадении запись обновится во всей медиатеке. Выбранные вручную записи не изменятся.",
+  "No imported songs to rematch here. Manual picks are skipped.": "Здесь нет импортированных треков для повторного подбора. Записи, выбранные вручную, пропускаются.",
+  "Start rematch": "Начать подбор",
+  "Recordings updated: {count} of {total}.": "Обновлено записей: {count} из {total}.",
+  "Couldn’t check: {count}. Try again later.": "Не удалось проверить: {count}. Попробуйте позже.",
   "Listening stats": "Статистика прослушиваний",
   "This week": "Эта неделя",
   "Past weeks": "Прошлые недели",

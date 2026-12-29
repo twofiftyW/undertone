@@ -1,3 +1,4 @@
+import { rematchTargets, scanRecordings, rematchChanges } from './rematch.js';
 import { desktopListening, pruneStats } from './listening.js';
 import { listeningView } from './listening-view.js';
 import { playbackIndices, queueMarkup, queueSections } from './queue.js';
@@ -524,7 +525,7 @@ function renderCollection() {
     : list.length ? trackRows(list)
     : downloaded ? empty("download", tr("Keep your music with you."), tr("Download a song, album, or playlist to play it from this device without streaming."), "discover", tr("Find music"))
     : empty(local ? "folder" : "heart", local ? tr("A home for your own music.") : tr("Your favorites start here."), local ? tr("Import MP3, FLAC, WAV, M4A, or other audio your device supports. Originals stay right where they are.") : tr("Tap the heart on anything you love. We’ll keep it here for you."), local ? "import" : "discover", local ? tr("Import") : tr("Explore music"));
-  return `<div class="page-heading"><div class="page-heading-row"><div class="collection-cover ${liked ? "heart-cover" : local ? "folder-cover" : ""}">${collection ? art({ tracks: list }) : icon(liked ? "heart" : local ? "folder" : "music")}</div><div><span class="eyebrow">${local ? tr("ALWAYS WITH YOU") : tr("YOUR COLLECTION")}</span><h1>${h(title)}</h1><p>${h(subtitle)}<br>${countLabel(list.length)}</p></div></div></div><div class="page-toolbar${collection ? ' playlist-toolbar' : ''}"><button class="primary-btn" data-action="play-all" ${!list.some(track => track.source !== "unmatched") ? "disabled" : ""}>${icon("play")}${h(tr("Play all"))}</button>${local ? `<button class="secondary-btn" data-action="import" aria-haspopup="dialog">${icon("import")}${h(tr("Import"))}</button>` : `<button class="secondary-btn" data-action="shuffle-all" ${!list.some(track => track.source !== "unmatched") ? "disabled" : ""}>${icon("shuffle")}${h(tr("Shuffle"))}</button>`}${!local && !downloaded && list.length ? `<button class="secondary-btn" data-action="download-collection">${icon("download")}${h(tr("Download all"))}</button>` : ""}${liked && library.liked.length ? `<button class="secondary-btn" data-action="clear-likes" aria-haspopup="dialog">${icon("trash")}${h(tr("Clear likes"))}</button>` : ""}${downloaded ? `<button class="secondary-btn" data-action="download-status">${h(tr("Downloads"))}</button>` : ""}${collection ? `<button class="secondary-btn" data-action="import" aria-haspopup="dialog" data-id="${h(collection.id)}">${icon("import")}${h(tr("Import"))}</button><button class="secondary-btn ${collection.pinnedAt ? "on" : ""}" data-action="pin-playlist" data-id="${h(collection.id)}" aria-pressed="${!!collection.pinnedAt}">${icon("pin")}${collection.pinnedAt ? tr("Unpin") : tr("Pin playlist")}</button><button class="icon-btn" data-action="rename-playlist" aria-label="${h(tr("Rename playlist"))}">${icon("edit")}</button><button class="icon-btn" data-action="delete-playlist" aria-label="${h(tr("Delete playlist"))}">${icon("trash")}</button>` : ""}<select id="sort" aria-label="${h(tr("Sort tracks"))}"><option value="added" ${sort === "added" ? "selected" : ""}>${h(tr("Recently added"))}</option><option value="title" ${sort === "title" ? "selected" : ""}>${h(tr("Song title"))}</option><option value="artist" ${sort === "artist" ? "selected" : ""}>${h(tr("Artist"))}</option></select></div>${results}`;
+  return `<div class="page-heading"><div class="page-heading-row"><div class="collection-cover ${liked ? "heart-cover" : local ? "folder-cover" : ""}">${collection ? art({ tracks: list }) : icon(liked ? "heart" : local ? "folder" : "music")}</div><div><span class="eyebrow">${local ? tr("ALWAYS WITH YOU") : tr("YOUR COLLECTION")}</span><h1>${h(title)}</h1><p>${h(subtitle)}<br>${countLabel(list.length)}</p></div></div></div><div class="page-toolbar${collection || liked ? ' playlist-toolbar' : ''}"><button class="primary-btn" data-action="play-all" ${!list.some(track => track.source !== "unmatched") ? "disabled" : ""}>${icon("play")}${h(tr("Play all"))}</button>${local ? `<button class="secondary-btn" data-action="import" aria-haspopup="dialog">${icon("import")}${h(tr("Import"))}</button>` : `<button class="secondary-btn" data-action="shuffle-all" ${!list.some(track => track.source !== "unmatched") ? "disabled" : ""}>${icon("shuffle")}${h(tr("Shuffle"))}</button>`}${!local && !downloaded && list.length ? `<button class="secondary-btn" data-action="download-collection">${icon("download")}${h(tr("Download all"))}</button>` : ""}${(liked || collection) && list.some(track => track.importRecord) ? rematchButton() : ""}${liked && library.liked.length ? `<button class="secondary-btn" data-action="clear-likes" aria-haspopup="dialog">${icon("trash")}${h(tr("Clear likes"))}</button>` : ""}${downloaded ? `<button class="secondary-btn" data-action="download-status">${h(tr("Downloads"))}</button>` : ""}${collection ? `<button class="secondary-btn" data-action="import" aria-haspopup="dialog" data-id="${h(collection.id)}">${icon("import")}${h(tr("Import"))}</button><button class="secondary-btn ${collection.pinnedAt ? "on" : ""}" data-action="pin-playlist" data-id="${h(collection.id)}" aria-pressed="${!!collection.pinnedAt}">${icon("pin")}${collection.pinnedAt ? tr("Unpin") : tr("Pin playlist")}</button><button class="icon-btn" data-action="rename-playlist" aria-label="${h(tr("Rename playlist"))}">${icon("edit")}</button><button class="icon-btn" data-action="delete-playlist" aria-label="${h(tr("Delete playlist"))}">${icon("trash")}</button>` : ""}<select id="sort" aria-label="${h(tr("Sort tracks"))}"><option value="added" ${sort === "added" ? "selected" : ""}>${h(tr("Recently added"))}</option><option value="title" ${sort === "title" ? "selected" : ""}>${h(tr("Song title"))}</option><option value="artist" ${sort === "artist" ? "selected" : ""}>${h(tr("Artist"))}</option></select></div>${results}`;
 }
 
 function renderLibraryPlaylists() {
@@ -538,8 +539,83 @@ function renderLibraryPlaylists() {
   return `<div class="playlist-cards">${cards}</div>`;
 }
 
+let rematch = null;
+
+function rematchButton(inLibrary = false) {
+  return `<button class="${inLibrary ? '' : 'secondary-btn'}" data-action="rematch" aria-haspopup="dialog">${icon('rematch')}${h(tr('Rematch songs'))}</button>`;
+}
+
+function rematchDialog() {
+  if (rematch) {
+    openDialog(`${dialogTop(tr('Rematching songs'))}
+      <p class="dialog-description">${h(rematch.name)}</p>
+      <p class="import-status" role="status"></p><progress class="import-progress" value="0" max="${rematch.total}"></progress>
+      <div class="dialog-buttons"><button class="secondary-btn" data-action="cancel-rematch" ${rematch.saving ? 'disabled' : ''}>${h(tr('Cancel'))}</button>
+      <button class="primary-btn" data-action="close-dialog">${h(tr('Hide'))}</button></div>`, 'rematch');
+    rematchProgress(rematch.checked);
+    return;
+  }
+  const scope = page;
+  const name = playlist()?.name || tr(scope === 'liked' ? 'Liked songs' : 'Your library');
+  const targets = rematchTargets(library, scope);
+  openDialog(`${dialogTop(tr('Rematch songs'))}
+    <p class="dialog-description"><strong>${h(name)} · ${h(countLabel(targets.size))}</strong></p>
+    <p class="dialog-description">${h(tr(targets.size ? 'Check imported songs again using their original titles and artists. Only clear matches will change, everywhere the song appears. Manual picks stay as they are.' : 'No imported songs to rematch here. Manual picks are skipped.'))}</p>
+    <div class="dialog-buttons"><button class="secondary-btn" data-action="close-dialog">${h(tr(targets.size ? 'Cancel' : 'Close'))}</button>
+    ${targets.size ? `<button class="primary-btn" id="start-rematch">${h(tr('Start rematch'))}</button>` : ''}</div>`, 'rematch-confirm');
+  const start = dialog.querySelector('#start-rematch');
+  if (start) start.onclick = () => runRematch(scope, name, targets);
+}
+
+function rematchProgress(checked) {
+  rematch.checked = checked;
+  if (!dialog.open || dialog.dataset.kind !== 'rematch') return;
+  dialog.querySelector('progress').value = checked;
+  dialog.querySelector('.import-status').textContent = tr('{done} / {total} recordings checked', { done: checked, total: rematch.total });
+}
+
+function cancelRematch() {
+  rematch?.controller.abort();
+  rematch = null;
+}
+
+async function runRematch(scope, name, targets) {
+  if (rematch) return;
+  if (!storageReady) { toast(tr('Restart the app to reopen your library before making changes.')); return; }
+  const job = rematch = { name, total: targets.size, checked: 0, controller: new AbortController() };
+  rematchDialog();
+  let message;
+  try {
+    const result = await scanRecordings(targets, musicRequest, job.controller.signal, rematchProgress);
+    if (!result || job !== rematch) return;
+    const apply = async () => {
+      if (job !== rematch) return;
+      const changes = rematchChanges(library, scope, targets, result.found);
+      if (!changes.size) return 0;
+      job.saving = true;
+      const cancel = dialog.querySelector('[data-action="cancel-rematch"]');
+      if (cancel) cancel.disabled = true;
+      const replacements = useSpotifyRecordings(changes, { rematch: true });
+      await saveLibrary();
+      return replacements.size;
+    };
+    const count = await (spotifyJob ? spotifyJob.withLibrary(apply) : apply());
+    message = tr('Recordings updated: {count} of {total}.', { count, total: targets.size });
+    if (result.errors) message += ' ' + tr('Couldn’t check: {count}. Try again later.', { count: result.errors });
+  } catch (error) {
+    message = tr(String(error.message || error));
+  } finally {
+    if (rematch === job) {
+      rematch = null;
+      if (dialog.open && dialog.dataset.kind === 'rematch') closeDialog();
+      if (job.saving) render();
+      if (message) toast(message, 7000);
+    }
+  }
+}
+
 function renderLibrary() {
-  return `<div class="page-heading"><span class="eyebrow">${h(tr("ALL YOUR GOOD THINGS"))}</span><h1>${h(tr("Your library."))}</h1><p>${h(tr("Little collections. Endless possibilities."))}</p><div class="library-shortcuts"><button data-view="stats">${icon("stats")}${h(tr("Listening stats"))}</button><button data-view="liked">${icon("heart")}${h(tr("Liked songs"))} <span class="muted">${library.liked.length}</span></button><button data-view="local">${icon("folder")}${h(tr("Local files"))} <span class="muted">${library.imports.length}</span></button><button data-view="downloads">${icon("download")}${h(tr("Downloads"))} <span class="muted">${Object.values(library.downloads).filter(file => file?.nativePath).length}</span></button><button data-action="import" aria-haspopup="dialog">${icon("import")}${h(tr("Import"))}</button></div></div>${library.followedArtists.length ? `<section class="library-artists"><div class="section-heading"><h2>${h(tr("Artists you follow"))}</h2></div><div class="artist-grid">${library.followedArtists.map(artistCard).join("")}</div></section>` : ""}<div class="section-heading"><div><h2>${h(tr("Your playlists"))}</h2><p>${h(tr("Pinned first · Recently played"))}</p></div><button class="secondary-btn" data-action="create-playlist">${icon("plus")}${h(tr("New playlist"))}</button></div>${renderPlaylistSearch('Search playlists')}<div id="playlist-search-results">${renderLibraryPlaylists()}</div>`;
+  return `<div class="page-heading"><span class="eyebrow">${h(tr("ALL YOUR GOOD THINGS"))}</span><h1>${h(tr("Your library."))}</h1><p>${h(tr("Little collections. Endless possibilities."))}</p><div class="library-shortcuts"><button data-view="stats">${icon("stats")}${h(tr("Listening stats"))}</button><button data-view="liked">${icon("heart")}${h(tr("Liked songs"))} <span class="muted">${library.liked.length}</span></button><button data-view="local">${icon("folder")}${h(tr("Local files"))} <span class="muted">${library.imports.length}</span></button><button data-view="downloads">${icon("download")}${h(tr("Downloads"))} <span class="muted">${Object.values(library.downloads).filter(file => file?.nativePath).length}</span></button><button data-action="import" aria-haspopup="dialog">${icon("import")}${h(tr("Import"))}</button>${rematchButton(true)}</div></div>${library.followedArtists.length ? `<section class="library-artists"><div class="section-heading"><h2>${h(tr("Artists you follow"))}</h2></div><div class="artist-grid">${library.followedArtists.map(artistCard).join("")}</div></section>` : ""}<div class="section-heading"><div><h2>${h(tr("Your playlists"))}</h2><p>${h(tr("Pinned first · Recently played"))}</p></div><button class="secondary-btn" data-action="create-playlist">${icon("plus")}${h(tr("New playlist"))}</button></div>${renderPlaylistSearch('Search playlists')}<div id="playlist-search-results">${renderLibraryPlaylists()}</div>`;
 }
 
 function refreshPlaylistSearchResults() {
@@ -2166,6 +2242,7 @@ const account = accountSettings({
   readLibrary: () => library, persist: () => saveLibrary({ cloud: false }),
   onAccountPlayback: setAccountServer,
   onLock: () => {
+    cancelRematch();
     ++playTicket;
     clearPreload();
     audio.pause();
@@ -2280,6 +2357,8 @@ const actions = {
   "spotify-job-resume": () => spotifyJob.command('resume', { jobId: spotifyJob.state.jobId, language: appLanguage() }),
   "spotify-retry": () => matchSpotifyRemaining(),
   "spotify-pause": () => { if (spotifyState) { spotifyState.paused = true; spotifyState.note = tr("Pausing after the current recordings…"); spotifyImportDialog(); } },
+  rematch: rematchDialog,
+  "cancel-rematch": () => { cancelRematch(); closeDialog(); },
   "change-recording": button => changeRecording(button.dataset.id),
   "pick-recording": async button => {
     const track = getTrack(button.dataset.id);
