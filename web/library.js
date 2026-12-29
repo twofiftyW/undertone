@@ -59,12 +59,35 @@ export function appendSpotifyPreview(state, incoming) {
   state.previewCount = count;
 }
 
+// A single catalog recording can represent several Spotify or file import IDs.
+export function importSources(track) {
+  return [...new Set([...(track.spotifyUris || []), ...(track.spotifyImportIds || []),
+    track.importRecord?.uri, track.source === 'unmatched' && track.id].filter(Boolean))];
+}
+
+// Only bridge differences in case and credit separators, not songs by the
+// same artist, different albums or alternate versions with similar names.
+function metadataKey(record) {
+  const clean = text => String(text || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+  return JSON.stringify([clean(record.title), clean(record.artist).replace(/\s*[,;]\s*/g, ','), clean(record.album)]);
+}
+
 export async function prepareSpotifyCollections(library, selected, targetPlaylistId = null) {
   const known = new Map();
   for (const track of Object.values(library.tracks)) {
     if (track.source === 'unmatched') continue;
     for (const uri of track.spotifyUris || []) known.set(uri, track.id);
     for (const id of track.spotifyImportIds || []) known.set(id, track.id);
+  }
+  const byMetadata = new Map();
+  for (const [source, id] of Object.entries(library.recordingChoices || {})) {
+    const chosen = library.tracks[id];
+    if (!chosen) continue;
+    known.set(source, id);
+    if (!chosen.importRecord) continue;
+    const key = metadataKey(chosen.importRecord);
+    if (byMetadata.has(key) && byMetadata.get(key) !== id) byMetadata.set(key, null);
+    else byMetadata.set(key, id);
   }
   const placeholders = new Map();
   const liked = new Set();
@@ -83,6 +106,14 @@ export async function prepareSpotifyCollections(library, selected, targetPlaylis
         if (known.has(record.uri)) return [record.uri, known.get(record.uri)];
         const placeholder = await spotifyPlaceholder(record);
         if (known.has(placeholder.id)) return [placeholder.id, known.get(placeholder.id)];
+        const chosenId = byMetadata.size && byMetadata.get(metadataKey(record));
+        const chosen = chosenId && library.tracks[chosenId];
+        const prior = chosen?.importRecord;
+        if (prior && !(record.uri && prior.uri) &&
+            !(record.isrc && prior.isrc && record.isrc !== prior.isrc) &&
+            !(record.duration && prior.duration && Math.abs(record.duration - prior.duration) > 5)) {
+          return [placeholder.id, chosen.id];
+        }
         if (!library.tracks[placeholder.id] && !placeholders.has(placeholder.id)) placeholders.set(placeholder.id, placeholder);
         return [placeholder.id, placeholder.id];
       }));
@@ -135,19 +166,29 @@ export function appendSpotifyToPlaylist(playlist, additions) {
 
 export function replaceLibraryTracks(library, candidates, { correction = false } = {}) {
   const replacements = new Map();
-  for (const [oldId, candidate] of candidates) {
+  for (const [oldId, suggestion] of candidates) {
     const original = library.tracks[oldId];
     // Late automatic results cannot replace a recording the user already corrected.
-    if (!original || (correction ? !['monochrome', 'youtube', 'navidrome'].includes(original.source)
+    if (!original || (correction ? !['monochrome', 'youtube', 'navidrome', 'unmatched'].includes(original.source)
                                  : original.source !== 'unmatched' || !original.importRecord)) continue;
+    const sources = importSources(original);
+    const chosen = sources.map(id => library.recordingChoices?.[id]).find(id => library.tracks[id]);
+    const candidate = !correction && chosen ? library.tracks[chosen] : suggestion;
     const existing = library.tracks[candidate.id];
     const spotifyUris = [...new Set([...(existing?.spotifyUris || []), ...(original.spotifyUris || []),
       ...(candidate.spotifyUris || []), original.importRecord?.uri].filter(Boolean))];
     const inheritedIds = original.spotifyImportIds || [];
     const spotifyImportIds = [...inheritedIds, ...(candidate.spotifyImportIds || [])];
-    if (original.source === 'unmatched' && !original.importRecord.uri) spotifyImportIds.push(oldId);
+    if (original.source === 'unmatched' && !original.importRecord?.uri) spotifyImportIds.push(oldId);
     const track = savedTrackMetadata({ ...candidate, spotifyUris, spotifyImportIds,
       importRecord: original.importRecord || candidate.importRecord }, existing);
+    if (correction) {
+      const choices = library.recordingChoices ||= {};
+      for (const [source, id] of Object.entries(choices)) {
+        if (id === oldId) choices[source] = candidate.id;
+      }
+      for (const source of sources) choices[source] = candidate.id;
+    }
     library.tracks[candidate.id] = track;
     if (oldId !== candidate.id) {
       if (library.downloads?.[oldId]) {

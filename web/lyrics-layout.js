@@ -65,14 +65,17 @@ export function showLyricsTrack(dialog, track) {
   const credits = dialog.querySelector('.lyrics-artist');
   credits.replaceChildren();
   const artists = track.artists?.length ? track.artists : [{ name: track.artist }];
+  const names = [];
   for (const artist of artists) {
-    if (!artist.name) continue;
+    const name = artist.name?.trim().replace(/\s+/g, ' ');
+    if (!name) continue;
+    names.push(name);
     const link = document.createElement('button');
     link.type = 'button';
     link.dataset.action = 'stage-artist';
     link.dataset.id = artist.id || '';
-    link.textContent = artist.name;
-    if (credits.childNodes.length) credits.append(', ');
+    link.textContent = name;
+    link.title = name;
     credits.append(link);
   }
   const artwork = track.artwork || track.album?.artwork || '';
@@ -80,7 +83,7 @@ export function showLyricsTrack(dialog, track) {
   const copy = dialog.querySelector('.record-copy');
   copy.querySelector('small').textContent = [tr(album ? 'Album' : 'Song'), track.album?.year || track.year].filter(Boolean).join(' · ');
   copy.querySelector('strong').textContent = album || track.title;
-  copy.querySelector('span').textContent = track.artist || '';
+  copy.querySelector('span').textContent = names.join(', ');
   const previous = dialog.querySelector('.lyrics-cover img');
   if (previous.getAttribute('src') === artwork) return;
   const label = dialog.querySelector('.record-disc span');

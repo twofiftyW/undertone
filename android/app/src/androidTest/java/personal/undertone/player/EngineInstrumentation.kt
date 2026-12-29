@@ -107,6 +107,31 @@ class EngineInstrumentation : Instrumentation() {
                     finish(Activity.RESULT_OK, results)
                     return@Thread
                 }
+                if (arguments.getString("stats_only") == "true") {
+                    val activity = startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    val bridge = PlaybackBridge(context)
+                    try {
+                        awaitFreshProfile(activity)
+                        val owner = "test-${System.nanoTime()}"
+                        val track = fixture('a', 30).put("artist", "Studio")
+                        bridge.loadQueue(JSONObject().put("tracks", JSONArray().put(track)).put("statsOwner", owner)
+                            .put("session", "stats-test").put("volume", 0).toString())
+                        waitFor("Silent fixture did not start") { it.optBoolean("playing") && it.optDouble("position") > 1.0 }
+                        bridge.command("seek", "15")
+                        waitFor("Seek failed") { it.optDouble("position") > 16.0 }
+                        bridge.command("toggle", "")
+                        waitFor("Pause failed") { !it.optBoolean("playing") }
+                        val rows = JSONArray(bridge.listeningStats(owner))
+                        check(rows.length() == 1 && rows.getJSONObject(0).getLong("ms") in 1200..5000)
+                        check(rows.getJSONObject(0).getString("artist") == "Studio")
+                        Thread.sleep(800)
+                        check(rows.toString() == bridge.listeningStats(owner))
+                        check(bridge.listeningStats("other-$owner") == "[]")
+                        results.putString("result", "PASS: offline listening stats, seek, pause and account isolation: $rows")
+                    } finally { bridge.command("stop", ""); runOnMainSync { activity.finish() } }
+                    finish(Activity.RESULT_OK, results)
+                    return@Thread
+                }
                 if (arguments.getString("shuffle_only") == "true") {
                     val activity = startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     val bridge = PlaybackBridge(context)

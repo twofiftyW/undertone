@@ -1,5 +1,7 @@
 """Public Monochrome Tracks catalog. IDs stay strings to preserve snowflake precision."""
 from __future__ import annotations
+import difflib
+import unicodedata
 import random
 import re
 import threading
@@ -151,13 +153,10 @@ def album(ident):
 def find_recording(seed):
     if seed.get('source') == 'monochrome':
         return seed
-    query = str(seed.get('artist') or '') + ' ' + str(seed.get('title') or '')
-    candidates = search(query)['tracks']
-    title = re.sub(r'\W+', '', str(seed.get('title') or '').casefold())
-    exact = [t for t in candidates if re.sub(r'\W+', '', t['title'].casefold()) == title and seed.get('artist', '').casefold() in t['artist'].casefold()]
+    exact = match_recording(seed)['track']
     if not exact:
         raise ValueError('This saved recording could not be matched on Monochrome. Try finding it in Search.')
-    return exact[0]
+    return exact
 
 
 def recommendations(seed):
@@ -184,55 +183,84 @@ def home_artist(seed):
     return artist(ident, extended=False)
 
 
+# Treat featured credits as credits, not part of the song name. Keep version
+# labels (live, remix, slowed, etc.) in the title used for exact comparison.
+_FEATURE = re.compile(r'\s*[\[(](?:feat\.?|ft\.?|featuring)\s+.*?[\])]', re.I)
+_CREDIT = re.compile(r'\s*[,;]\s*|\s+(?:&|feat\.?|ft\.?|featuring)\s+', re.I)
+
+
+def _key(value):
+    value = unicodedata.normalize('NFKC', str(value or '')).casefold()
+    return ' '.join(re.findall(r'\w+', value)) or value.strip()
+
+
+def _credits(value):
+    return [name for part in _CREDIT.split(value) if (name := _key(part))]
+
+
 def match_recording(seed):
-    """Only auto-match a clear recording; keep ambiguous candidates for review."""
-    title = str(seed.get('title') or '')[:500]
-    artist_name = str(seed.get('artist') or '')[:500]
-    if not title or not artist_name:
+    """Search the title, then disambiguate a miss with the lead artist."""
+    title = _FEATURE.sub('', str(seed.get('title') or '')[:500]).strip()
+    artist = str(seed.get('artist') or '')[:500].strip()
+    if not title or not artist:
         return {'track': None, 'candidates': [], 'reason': 'Song title and artist are required.'}
-    return choose_recording(seed, search(artist_name + ' ' + title)['tracks'])
+    candidates = search(title)['tracks']
+    result = choose_recording(seed, candidates)
+    if result['track']:
+        return result
+    lead = _CREDIT.split(artist, maxsplit=1)[0]
+    try:
+        more = search(f'{title} {lead}')['tracks']
+    except ValueError as error:
+        # Show available suggestions but don't cache a partial lookup as a miss.
+        return {**result, 'error': True, 'reason': str(error)}
+    return choose_recording(seed, unique(candidates + more))
 
 
 def choose_recording(seed, candidates):
-    import difflib
-    import unicodedata
-    def normalized(value):
-        value = unicodedata.normalize('NFKD', str(value or '')).casefold()
-        value = re.sub(r'\s*[\[(](?:feat\.?|ft\.?|featuring)\s+.*?[\])]', '', value)
-        return ''.join(c for c in value if c.isalnum())
-    title = str(seed.get('title') or '')[:500]
-    artist_name = str(seed.get('artist') or '')[:500]
-    if not title or not artist_name:
+    title = _key(_FEATURE.sub('', str(seed.get('title') or '')[:500]))
+    artist = str(seed.get('artist') or '')[:500]
+    wanted = _credits(artist)
+    if not title or not wanted:
         return {'track': None, 'candidates': [], 'reason': 'Song title and artist are required.'}
+    try:
+        duration = float(seed.get('duration') or 0)
+    except (TypeError, ValueError):
+        duration = 0
+    album = _key(seed.get('album'))
+    isrc = str(seed.get('isrc') or '').strip().upper()
     ranked = []
-    variants = {'slowed', 'reverb', 'sped', 'remix', 'cover', 'live', 'instrumental', 'karaoke', 'acoustic'}
-    wanted_variants = variants & set(re.findall(r'\w+', title.casefold()))
     for candidate in candidates:
-        source_artist = normalized(artist_name)
-        named_artists = [normalized(name) for name in re.split(r';|\s+&\s+', artist_name)]
-        candidate_artists = {normalized(a['name']) for a in candidate['artists'] if normalized(a['name'])}
-        artist_matches = normalized(candidate['artist']) == source_artist or all(name in candidate_artists for name in named_artists if name)
-        same_title = normalized(title) == normalized(candidate['title'])
-        score = 70 * difflib.SequenceMatcher(None, normalized(title), normalized(candidate['title'])).ratio() + (20 if artist_matches else 0)
-        candidate_variants = variants & set(re.findall(r'\w+', candidate['title'].casefold()))
-        if candidate_variants != wanted_variants:
-            score -= 25
-        try:
-            duration = float(seed.get('duration') or 0)
-        except (TypeError, ValueError):
-            duration = 0
-        duration_matches = not duration or abs(candidate['duration'] - duration) <= 5
-        if not duration_matches:
-            score -= 20
-        if normalized(seed.get('album')) and normalized(seed['album']) == normalized(candidate['album']['title']):
-            score += 4
-        isrc_matches = bool(seed.get('isrc')) and str(seed['isrc']).upper() == str(candidate.get('isrc') or '').upper()
-        clear = isrc_matches or (same_title and artist_matches and duration_matches and candidate_variants == wanted_variants)
-        if isrc_matches:
-            score += 100
-        ranked.append((score, clear, candidate))
+        other_title = _key(_FEATURE.sub('', candidate['title']))
+        names = [a['name'] for a in candidate.get('artists') or []] or [candidate['artist']]
+        credits = [name for credit in names for name in _credits(credit)]
+        # A featured credit alone (or a substring of an artist) is not a match.
+        artist_matches = bool(credits and credits[0] == wanted[0] and set(wanted) <= set(credits))
+        other_isrc = str(candidate.get('isrc') or '').strip().upper()
+        identified = bool(isrc and other_isrc)
+        delta = abs(candidate['duration'] - duration) if duration else 0
+        same_title = title == other_title
+        clear = same_title and artist_matches and (isrc == other_isrc if identified else delta <= 5)
+        # Suggestions are for review only. Never let a high fuzzy score outrank
+        # a verified match, even if the wrong song has the same album or artist.
+        score = (clear, identified and isrc == other_isrc, same_title, artist_matches,
+                 bool(album and album == _key(candidate['album']['title'])),
+                 credits == wanted, -delta, difflib.SequenceMatcher(None, title, other_title).ratio())
+        ranked.append((score, candidate))
     ranked.sort(key=lambda item: item[0], reverse=True)
-    return {'track': ranked[0][2] if ranked and ranked[0][1] else None, 'candidates': [item[2] for item in ranked[:6]], 'reason': '' if ranked and ranked[0][1] else 'No clear recording match.'}
+    match = ranked[0][1] if ranked and ranked[0][0][0] else None
+    if match:
+        # Equally plausible but distinct recordings need a human decision.
+        for score, other in ranked[1:]:
+            if score != ranked[0][0]:
+                break
+            if ((match.get('isrc') and other.get('isrc') and match['isrc'] != other['isrc'])
+                    or abs(match['duration'] - other['duration']) > 5
+                    or match.get('explicit') != other.get('explicit')):
+                match = None
+                break
+    return {'track': match, 'candidates': [item[1] for item in ranked[:6]],
+            'reason': '' if match else 'No clear recording match.'}
 
 
 def playback_session(token=None):

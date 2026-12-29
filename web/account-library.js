@@ -1,5 +1,5 @@
 import { cleanPreferences } from './preferences.js';
-import { supportedRecording } from './library.js';
+import { importSources, supportedRecording } from './library.js';
 
 const ID = /^[a-z0-9][a-z0-9:_.-]{0,199}$/i;
 const LIBRARY_FIELDS = ['liked', 'imports', 'playlists', 'followedArtists'];
@@ -47,11 +47,22 @@ export function accountSnapshot(library = {}) {
   const recent = [...new Set(ids(library.recent))].slice(0, 20);
   const preferences = cleanPreferences(library.preferences);
   const referenced = new Set([...recent, ...liked, ...imports, ...playlists.flatMap(p => p.trackIds)]);
+  // Keep a choice even when the last playlist containing it is removed.
+  const recordingChoices = {};
+  for (const source of Object.keys(library.recordingChoices || {}).sort()) {
+    const id = library.recordingChoices[source];
+    if (!validId(source) || !validId(id)) continue;
+    const track = library.tracks?.[id];
+    if (!['monochrome', 'navidrome'].includes(track?.source) || track.id !== id ||
+        typeof track.title !== 'string' || typeof track.artist !== 'string') continue;
+    recordingChoices[source] = id;
+    referenced.add(id);
+  }
   const tracks = Object.fromEntries([...referenced].sort().flatMap(id => {
     const track = trackMetadata(library.tracks?.[id]);
     return track?.id === id ? [[id, track]] : [];
   }));
-  return { version: 1, recent, preferences, liked, imports, playlists, followedArtists, tracks };
+  return { version: 1, recent, preferences, liked, imports, playlists, followedArtists, tracks, recordingChoices };
 }
 
 export function decodeSnapshot(text) {
@@ -136,7 +147,32 @@ function mergePlaylist(base = {}, local, remote) {
   return playlist;
 }
 
+// Resolve aliases before comparing playlist occurrences. Otherwise a phone's
+// automatic match and a desktop correction can merge as two new playlist rows.
+function resolveChoices(snapshot, choices) {
+  const changes = new Map();
+  for (const track of Object.values(snapshot.tracks)) {
+    const ids = new Set(importSources(track).filter(validId).map(key => choices[key]).filter(Boolean));
+    if (ids.size === 1 && !ids.has(track.id)) changes.set(track.id, [...ids][0]);
+  }
+  if (!changes.size) return snapshot;
+  const resolve = id => changes.get(id) || id;
+  return { ...snapshot, liked: [...new Set(snapshot.liked.map(resolve))], recent: [...new Set(snapshot.recent.map(resolve))],
+    playlists: snapshot.playlists.map(p => ({ ...p, trackIds: p.trackIds.map(resolve) })) };
+}
+
 export function mergeAccountSnapshots(base, local, remote) {
+  // Only an explicit edit can replace another choice. Older clients may omit
+  // the field altogether. Prefer the account on initial sign-in / conflict.
+  const recordingChoices = { ...base.recordingChoices, ...local.recordingChoices };
+  for (const [source, id] of Object.entries(remote.recordingChoices || {})) {
+    if (!recordingChoices[source] || base.recordingChoices?.[source] !== id) recordingChoices[source] = id;
+  }
+  if (Object.keys(recordingChoices).length) {
+    base = resolveChoices(base, recordingChoices);
+    local = resolveChoices(local, recordingChoices);
+    remote = resolveChoices(remote, recordingChoices);
+  }
   const preferences = {};
   for (const key of new Set([...Object.keys(local.preferences), ...Object.keys(remote.preferences)])) {
     // Older clients omit preferences. On first sync prefer an existing cloud value.
@@ -156,7 +192,7 @@ export function mergeAccountSnapshots(base, local, remote) {
   for (const [id, track] of Object.entries(local.tracks)) {
     if (!tracks[id] || !same(base.tracks[id], track)) tracks[id] = track;
   }
-  return accountSnapshot({ recent, preferences, liked, imports, playlists, followedArtists, tracks });
+  return accountSnapshot({ recent, preferences, liked, imports, playlists, followedArtists, tracks, recordingChoices });
 }
 
 export function applyAccountSnapshot(library, snapshot) {
@@ -168,6 +204,16 @@ export function applyAccountSnapshot(library, snapshot) {
       ...(local?.nativePath ? { nativePath: local.nativePath } : {}),
       ...(local?.fileId ? { fileId: local.fileId } : {}) };
   }
+  // Device-only downloads may survive account changes, import bindings must not.
+  for (const [id, track] of Object.entries(library.tracks)) {
+    if (snapshot.tracks[id]) continue;
+    if (track.source === 'unmatched') delete library.tracks[id];
+    else if (track.importRecord || track.spotifyUris || track.spotifyImportIds) {
+      const { importRecord, spotifyUris, spotifyImportIds, ...metadata } = track;
+      library.tracks[id] = metadata;
+    }
+  }
+  library.recordingChoices = { ...snapshot.recordingChoices };
   library.preferences = { ...snapshot.preferences };
   library.recent = [...(snapshot.recent || [])];
   library.liked = [...snapshot.liked];

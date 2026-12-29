@@ -170,6 +170,8 @@ class DeviceBridge(private val context: Context, private val callback: (String, 
     companion object {
         private val libraryWriter = Executors.newSingleThreadExecutor()
         private val workers = Executors.newFixedThreadPool(3)
+        // Do not queue session reads or token exchange behind artwork, searches or imports.
+        private val verification = Executors.newSingleThreadExecutor()
     }
     val phoneDiscovery = PhoneDiscovery(context.applicationContext)
     private val launcherIcons = LauncherIcons(context)
@@ -240,7 +242,8 @@ class DeviceBridge(private val context: Context, private val callback: (String, 
             return
         }
         if (operation !in setOf("music", "list_downloads", "offline_file", "download_track", "remove_download", "parse_spotify", "link_status", "link_discover", "link_pair", "link_forget", "link_pull", "link_push")) return
-        workers.execute {
+        val executor = if (operation == "music" && runCatching { JSONObject(args).optString("operation") }.getOrNull() == "playback_session") verification else workers
+        executor.execute {
             val response = try { Engine.reply(context, operation, when (operation) {
                 "link_discover" -> discoveryArgs()
                 "link_pair" -> JSONObject(args).put("name", Build.MODEL).toString()
@@ -388,6 +391,7 @@ class PlaybackBridge(private val context: Context) {
         if (!PlaybackService.running || action !in setOf("toggle", "next", "previous", "skipPrevious", "seek", "volume", "equalizer", "meter", "shuffle", "repeat", "language", "stop")) return
         context.startService(Intent(context, PlaybackService::class.java).setAction(action).putExtra("value", value.take(64)))
     }
+    @JavascriptInterface fun listeningStats(owner: String): String = ListeningStats.read(context, owner)
     @JavascriptInterface fun state(): String = PlaybackService.snapshot
     @JavascriptInterface fun shuffleOrder(): String = org.json.JSONArray(PlaybackService.shuffleKeys).toString()
     @JavascriptInterface fun queue(): String = PlaybackService.queueSnapshot

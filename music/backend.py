@@ -23,7 +23,7 @@ def cached(kind, args, fetch, ttl=3600, force=False):
     key = hashlib.sha256(json.dumps([kind, args], sort_keys=True).encode()).hexdigest()
     directory = CACHE
     limit = 200
-    if kind == 'recording-match-v4':
+    if kind == 'recording-match-v5':
         # A single supported Spotify export can contain 20,000 distinct recordings.
         # Keep their results apart from the small browse cache and prune one bucket at a time.
         directory = CACHE / 'recordings' / key[:2]
@@ -75,7 +75,7 @@ def dispatch(operation, args):
         if args.get('cover'):
             return navidrome.cover(args['cover'])
         if args.get('prefer'):
-            return navidrome.resolve(args['track'])
+            return navidrome.prefer(args['track'])
         if args.get('search'):
             config = navidrome.settings()
             if not config:
@@ -121,17 +121,17 @@ def dispatch(operation, args):
             if not isinstance(seed, dict):
                 return {"track": None, "candidates": [], "reason": "Invalid recording metadata"}
             try:
-                return cached("recording-match-v4", seed, lambda: match_recording(seed), 43200, force)
+                return cached("recording-match-v5", seed, lambda: match_recording(seed), 43200, force)
             except ValueError as error:
                 return {"track": None, "candidates": [], "reason": str(error), "error": True}
         unique = {json.dumps(seed, sort_keys=True): seed for seed in seeds}
         by_seed = dict(zip(unique, MATCH_WORKERS.map(find, unique.values())))
         matches = [by_seed[json.dumps(seed, sort_keys=True)] for seed in seeds]
         if args.get('includeCandidates') is False:
-            # Choose the same first alternative available in the correction picker.
+            # The compact response must never promote a suggestion to a match.
             automatic = []
             for result in matches:
-                track = result.get('track') or next(iter(result.get('candidates') or []), None)
+                track = result.get('track')
                 automatic.append({'track': track, 'reason': '' if track else result.get('reason', ''),
                                   'error': bool(not track and result.get('error'))})
             matches = automatic

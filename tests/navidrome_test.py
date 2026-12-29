@@ -26,6 +26,19 @@ class ServerTest(unittest.TestCase):
         self.track = dict(title='Blue', artist='Moon', duration=80, isrc='XY123', explicit=True)
         self.song = dict(self.track, id='xyz', isrc=['XY123'], explicitStatus='explicit')
 
+    def test_optional_match_has_a_deadline(self):
+        from threading import Event
+        slow = Event()
+        with patch.object(navidrome, 'settings', return_value=self.config), \
+                patch.object(navidrome, 'resolve', side_effect=lambda track: slow.wait(2)):
+            try:
+                self.assertIsNone(navidrome.prefer(self.track, budget=0.01))
+            finally:
+                slow.set()
+        with patch.object(navidrome, 'settings', return_value=self.config), \
+                patch.object(navidrome, 'resolve', return_value={'url': 'local'}):
+            self.assertEqual(navidrome.prefer(self.track), {'url': 'local'})
+
     def test_device_key_never_in_search_results(self):
         with patch('requests.post') as post:
             response = post.return_value.__enter__.return_value

@@ -13,7 +13,7 @@ window.__undertoneReply = (id, reply) => {
 function bridgeRequest(send, timeout = 240000) {
   return new Promise((resolve, reject) => {
     const id = crypto.randomUUID();
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error('This request took too long. Check your connection and retry.')); }, timeout);
+    const timer = timeout && setTimeout(() => { pending.delete(id); reject(new Error('This request took too long. Check your connection and retry.')); }, timeout);
     pending.set(id, { resolve, reject, timer });
     try { send(id); } catch (error) {
       clearTimeout(timer);
@@ -25,7 +25,8 @@ function bridgeRequest(send, timeout = 240000) {
 
 function request(operation, args = {}) {
   const timeout = ['link_pull', 'link_push'].includes(operation) ? 24 * 60 * 60 * 1000 : ['download_track', 'app_update'].includes(operation) ? 620000 : 240000;
-  return bridgeRequest(id => device.request(id, operation, JSON.stringify(args)), timeout);
+  // Verification ends on success or an explicit cancel, not a network deadline.
+  return bridgeRequest(id => device.request(id, operation, JSON.stringify(args)), operation === 'playback_check' ? 0 : timeout);
 }
 
 function call(method, ...args) {

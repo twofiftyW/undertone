@@ -1,0 +1,53 @@
+.ls-page { max-width: 1030px; margin: 12px auto 44px; font-size: calc(14px * var(--ui-scale, 1)); font-variant-numeric: tabular-nums }
+.ls-title, .ls-date { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+.ls-title { justify-content:space-between; margin-bottom:22px }
+.ls-title h1 { font-size:clamp(25px,3vw,38px); letter-spacing:-.04em }
+.ls-page h2 { font-size:1.35em; letter-spacing:-.02em; margin:0 }
+.ls-page small, .ls-date span, .ls-winner>span:not(.ls-art), .ls-page p { color:var(--secondary); font-size:.92em; line-height:1.5 }
+.ls-overview, .ls-lists { display:grid; gap:15px; grid-template-columns:repeat(2,minmax(0,1fr)); margin:16px 0 0 }
+.ls-overview { grid-template-columns: 1.24fr 1fr 1fr }
+.ls-overview article { background:var(--panel); border:1px solid var(--line); padding:clamp(13px,1.4vw,22px); border-radius:17px; display:flex; flex-direction:column; min-width:0 }
+.ls-overview .ls-time { background:linear-gradient(150deg,var(--surface-raised),var(--surface-inset)) }
+.ls-time strong { font-size:clamp(46px,6.5vw,82px); line-height:1.2; color:var(--accent); letter-spacing:-.055em; margin-bottom:12px }
+.ls-bars { flex:1; display:flex; gap:4px; padding-top:2em; min-height:90px; margin-bottom:1.6em }
+.ls-bars>span { flex:1; position:relative; font-size:.82em; color:var(--secondary); display:flex; align-items:end; justify-content:center; line-height:1 }
+.ls-bars i { width:60%; min-height:4px; border-radius:6px; background:var(--accent); opacity:.85 }
+.ls-bars i[style="height:0%"] { background:var(--border) }
+.ls-bars>span::after { content:attr(data-label); position:absolute; top:calc(100% + 9px); text-indent:0 }
+.ls-art { display:grid; place-items:center; width:42px; aspect-ratio:1; overflow:hidden; background:var(--surface-raised); border-radius:8px; color:var(--muted) }
+.ls-round { border-radius:50%!important }
+.ls-art>.icon { width:37%; height:37% }
+.ls-art img { width:100%;height:100%;object-fit:cover }
+.ls-winner .ls-art { width:100%; max-width:200px; align-self:center; border-radius:11px; margin-top:auto }
+.ls-winner strong { font-size:1.22em; padding:6px 0 3px; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.ls-winner>span:not(.ls-art) { padding-bottom:14px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.ls-ranked, .ls-history { margin-top:14px }
+.ls-ranked ol { list-style:none; padding:0; margin:10px 0 }
+.ls-ranked li, .ls-history button { display:grid; gap:12px; align-items:center; text-align:left; grid-template-columns:18px auto minmax(0,1fr) max-content; padding:9px 10px 9px 0; width:100% }
+.ls-ranked b { color:var(--accent); font-weight:600; text-align:center }
+.ls-ranked li>span:last-child { color:var(--secondary); font-size:.9em }
+.ls-page :is(li,button) :is(strong,small) { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.55 }
+.ls-history { display:grid; gap:9px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.ls-history h2 { grid-column:1/-1; margin-bottom:4px }
+.ls-history button { grid-template-columns:auto minmax(0,1fr) auto; background:var(--panel); border:1px solid var(--line); padding:12px; border-radius:13px }
+.ls-history button:hover { background:var(--surface-raised); border-color:var(--border) }
+.ls-history button>.icon { width:18px; color:var(--secondary) }
+.ls-page p { margin:18px 0 0 }
+.playback-check p { font-size:14px; color:var(--secondary); margin-top:12px }
+.playback-check button { margin-right:12px }
+@media (max-width:920px) {
+  .ls-overview { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+  .ls-overview .ls-time { grid-column:1/-1; display:grid; grid-template-columns:auto 1fr; gap:0 12px }
+  .ls-time small { max-width:9em }
+  .ls-time strong { margin:0; grid-column:1; font-size:clamp(32px,10vw,52px) }
+  .ls-time .ls-bars { grid-row:1/3; grid-column:2; min-height:40px; padding:0; gap:1px; font-size:.85em }
+  .ls-history, .ls-lists { grid-template-columns:minmax(0,1fr); gap:8px }
+  .ls-date { gap:3px; align-items:start; flex-direction:column }
+  .ls-winner strong { font-size:1.05em }
+  .ls-title { margin-bottom:14px }
+}
+@media (max-width:370px) {
+  .ls-page { font-size:12px }
+  .ls-overview .ls-time { gap:0 5px }
+  .ls-time small { max-width:7em }
+}

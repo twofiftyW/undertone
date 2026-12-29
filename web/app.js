@@ -1,3 +1,5 @@
+import { desktopListening, pruneStats } from './listening.js';
+import { listeningView } from './listening-view.js';
 import { playbackIndices, queueMarkup, queueSections } from './queue.js';
 import { preferences, storePreferences, setScale } from './preferences.js';
 import { formatTime, escapeHTML as h, fileMetadata, nextQueueIndex, shuffleQueueKeys, filterPlaylistTracks, removePlaylistEntry, matches, emptyLibrary, rankTracks, sortReleases, sortPlaylists, queueEntries, moveQueueEntry, playableSelection, insertUpNext, listeningArtists } from "./core.js";
@@ -10,12 +12,12 @@ import { BrowserPlayer, LinuxPlayer, inPreloadWindow, isStreamingAudio } from ".
 import { watchWaveform } from './waveform.js';
 import { palette } from './palette.js';
 import { equalizer } from './equalizer.js';
-import { catalogSource, ensurePlaybackSession } from './playback-session.js';
+import { catalogSource, ensurePlaybackSession, warmPlaybackSession, sessionReady, serverPreference } from './playback-session.js';
 import { WindowsCatalogPlayer } from './windows-catalog-player.js';
 import { createLyricsLoader, createLyricsSession, lyricLead } from './lyrics.js';
 import { showLyricsTrack } from './lyrics-layout.js';
 import { createLyricsView } from './lyrics-view.js';
-import { supportedRecording, canDownload, resolveCatalogAudio, appendSpotifyPreview, prepareSpotifyCollections, appendSpotifyToPlaylist, replaceLibraryTracks, mergePCLibrary, savedTrackMetadata, isDuplicateImport } from "./library.js";
+import { importSources, supportedRecording, canDownload, resolveCatalogAudio, appendSpotifyPreview, prepareSpotifyCollections, appendSpotifyToPlaylist, replaceLibraryTracks, mergePCLibrary, savedTrackMetadata, isDuplicateImport } from "./library.js";
 import { coverCollage } from './covers.js';
 import { deviceLink } from './link.js';
 import { TrackWindows } from './track-window.js';
@@ -27,6 +29,8 @@ import { appLanguage, setLanguage, tr, countLabel, translateStatic } from './i18
 const $ = (selector) => document.querySelector(selector);
 const icon = (name, extra = "") => `<svg class="icon ${extra}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const nativeAudio = window.UndertoneAudio;
+const listening = nativeAudio ? null : desktopListening(localStorage);
+if (listening) pruneStats(localStorage);
 await restoreAppIcon();
 const platform = native ? await native.invoke('platform') : 'browser';
 const trackWindows = native ? new TrackWindows() : null;
@@ -231,7 +235,7 @@ function saveLibrary({ cloud = true } = {}) {
     toast(tr("Your library could not be opened. Restart the app before saving changes."));
     return Promise.reject(new Error(tr("Storage unavailable")));
   }
-  const keep = new Set([...library.liked, ...library.imports, ...library.recent, ...library.playlists.flatMap((p) => p.trackIds), ...Object.keys(library.downloads || {})]);
+  const keep = new Set([...Object.values(library.recordingChoices || {}), ...library.liked, ...library.imports, ...library.recent, ...library.playlists.flatMap((p) => p.trackIds), ...Object.keys(library.downloads || {})]);
   for (const [id, track] of Object.entries(library.tracks)) {
     if (!keep.has(id) && !(track.source === 'local' && track.fileId)) delete library.tracks[id];
   }
@@ -304,7 +308,7 @@ function trackRows(list, albumId = "", playlistPositions = null, trackPositions 
     return `
     <div class="track-row ${track.source === "unmatched" ? "unmatched-row" : ""} ${current?.id === track.id ? "current" : ""}" data-track-id="${h(track.id)}" data-track-position="${position}"${windowed ? ` role="listitem" aria-posinset="${index + 1}" aria-setsize="${list.length}"` : ""}${playlistPositions ? ` data-playlist-index="${playlistPositions[index]}"` : ""}>
       <button class="track-number" data-action="play" data-id="${h(track.id)}" data-album-id="${h(albumId)}" aria-label="${h(tr("Play {title}", { title: track.title }))}"><span>${position + 1}</span>${icon("play")}</button>
-      <div class="row-song"><button class="thumb art-placeholder" data-action="play" data-id="${h(track.id)}" data-album-id="${h(albumId)}" aria-label="${h(tr("Play {title}", { title: track.title }))}">${art(track)}</button><div class="song-meta"><button class="song-title" data-action="play" data-id="${h(track.id)}" data-album-id="${h(albumId)}">${h(track.title)}</button><div class="row-artists">${track.source === "unmatched" ? `<span class="unmatched-badge">${h(tr("Finding recording"))}</span>` : ""}${canDownload(track) && library.downloads[track.id]?.nativePath ? `<span class="downloaded-badge">${h(tr("Offline"))}</span>` : ""}${track.explicit ? `<span class="explicit-badge" aria-label="${h(tr("Explicit"))}">E</span>` : ""}${artistLinks(track)}</div></div></div>
+      <div class="row-song"><button class="thumb art-placeholder" data-action="play" data-id="${h(track.id)}" data-album-id="${h(albumId)}" aria-label="${h(tr("Play {title}", { title: track.title }))}">${art(track)}</button><div class="song-meta"><button class="song-title" data-action="play" data-id="${h(track.id)}" data-album-id="${h(albumId)}">${h(track.title)}</button><div class="row-artists">${track.source === "unmatched" ? `<button class="unmatched-badge" data-action="change-recording" data-id="${h(track.id)}">${h(tr("Choose recording"))}</button>` : ""}${canDownload(track) && library.downloads[track.id]?.nativePath ? `<span class="downloaded-badge">${h(tr("Offline"))}</span>` : ""}${track.explicit ? `<span class="explicit-badge" aria-label="${h(tr("Explicit"))}">E</span>` : ""}${artistLinks(track)}</div></div></div>
       <span class="row-source">${track.album?.id ? `<button class="album-link" data-action="open-album" data-id="${h(track.album.id)}">${h(track.album.title)}</button>` : track.source === "local" ? tr(track.fileId ? "Your files · Offline" : "Local file · Import to play") : track.source === "monochrome" ? "Monochrome" : track.source === "navidrome" ? "Navidrome" : tr("Choose recording")}</span>
       <span class="row-duration" data-duration-for="${h(track.id)}">${track.duration ? formatTime(track.duration) : "—"}</span><span class="row-actions"><button class="icon-btn add-queue-button" data-action="queue-add-track" data-id="${h(track.id)}" aria-label="${h(tr('Add {title} to queue', { title: track.title }))}" title="${h(tr("Add to queue"))}">${icon("plus")}</button><button class="icon-btn ${liked ? "liked" : ""}" data-action="like" data-id="${h(track.id)}" aria-label="${liked ? tr("Unlike") : tr("Like")} ${h(track.title)}" aria-pressed="${liked}">${icon("heart")}</button><button class="icon-btn" data-action="track-menu" data-id="${h(track.id)}" aria-label="${h(tr('More options for {title}', { title: track.title }))}">${icon("more")}</button></span>
     </div>`;
@@ -535,7 +539,7 @@ function renderLibraryPlaylists() {
 }
 
 function renderLibrary() {
-  return `<div class="page-heading"><span class="eyebrow">${h(tr("ALL YOUR GOOD THINGS"))}</span><h1>${h(tr("Your library."))}</h1><p>${h(tr("Little collections. Endless possibilities."))}</p><div class="library-shortcuts"><button data-view="liked">${icon("heart")}${h(tr("Liked songs"))} <span class="muted">${library.liked.length}</span></button><button data-view="local">${icon("folder")}${h(tr("Local files"))} <span class="muted">${library.imports.length}</span></button><button data-view="downloads">${icon("download")}${h(tr("Downloads"))} <span class="muted">${Object.values(library.downloads).filter(file => file?.nativePath).length}</span></button><button data-action="import" aria-haspopup="dialog">${icon("import")}${h(tr("Import"))}</button></div></div>${library.followedArtists.length ? `<section class="library-artists"><div class="section-heading"><h2>${h(tr("Artists you follow"))}</h2></div><div class="artist-grid">${library.followedArtists.map(artistCard).join("")}</div></section>` : ""}<div class="section-heading"><div><h2>${h(tr("Your playlists"))}</h2><p>${h(tr("Pinned first · Recently played"))}</p></div><button class="secondary-btn" data-action="create-playlist">${icon("plus")}${h(tr("New playlist"))}</button></div>${renderPlaylistSearch('Search playlists')}<div id="playlist-search-results">${renderLibraryPlaylists()}</div>`;
+  return `<div class="page-heading"><span class="eyebrow">${h(tr("ALL YOUR GOOD THINGS"))}</span><h1>${h(tr("Your library."))}</h1><p>${h(tr("Little collections. Endless possibilities."))}</p><div class="library-shortcuts"><button data-view="stats">${icon("stats")}${h(tr("Listening stats"))}</button><button data-view="liked">${icon("heart")}${h(tr("Liked songs"))} <span class="muted">${library.liked.length}</span></button><button data-view="local">${icon("folder")}${h(tr("Local files"))} <span class="muted">${library.imports.length}</span></button><button data-view="downloads">${icon("download")}${h(tr("Downloads"))} <span class="muted">${Object.values(library.downloads).filter(file => file?.nativePath).length}</span></button><button data-action="import" aria-haspopup="dialog">${icon("import")}${h(tr("Import"))}</button></div></div>${library.followedArtists.length ? `<section class="library-artists"><div class="section-heading"><h2>${h(tr("Artists you follow"))}</h2></div><div class="artist-grid">${library.followedArtists.map(artistCard).join("")}</div></section>` : ""}<div class="section-heading"><div><h2>${h(tr("Your playlists"))}</h2><p>${h(tr("Pinned first · Recently played"))}</p></div><button class="secondary-btn" data-action="create-playlist">${icon("plus")}${h(tr("New playlist"))}</button></div>${renderPlaylistSearch('Search playlists')}<div id="playlist-search-results">${renderLibraryPlaylists()}</div>`;
 }
 
 function refreshPlaylistSearchResults() {
@@ -556,9 +560,14 @@ function updatePlaylistSearch(input) {
 function renderSidebar() {
   $("#liked-count").textContent = library.liked.length;
   $("#playlist-nav").innerHTML = sortPlaylists(library.playlists).map((p) => `<button class="playlist-link ${page === `playlist:${p.id}` ? "active" : ""}" data-view="playlist:${h(p.id)}"><span class="mini-cover">${playlistCover(p.trackIds)}</span>${p.pinnedAt ? icon('pin', 'sidebar-pin') : ''}<span>${h(p.name)}</span></button>`).join("");
-  document.querySelectorAll("[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === page || button.dataset.view === "library" && (page === "local" || page.startsWith("playlist:"))));
+  document.querySelectorAll("[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === page || button.classList.contains("nav-item") && button.dataset.view === "stats" && isStatsPage() || button.dataset.view === "library" && (page === "local" || page.startsWith("playlist:"))));
 }
 
+function isStatsPage() { return page === 'stats' || page.startsWith('stats:'); }
+function renderStats() {
+  listening?.flush();
+  return listeningView({ page, owner: library.cloud?.active, nativeAudio, h, art, icon });
+}
 function render() {
   const focused = document.activeElement;
   const restoreSearch = focused?.id === 'playlist-search' && focused.dataset.page === page;
@@ -566,7 +575,7 @@ function render() {
   document.body.classList.toggle("artist-page", page.startsWith("artist:"));
   document.body.classList.toggle("album-page", page.startsWith("album:"));
   document.body.classList.toggle("discography-page", page.startsWith("discography:"));
-  view.innerHTML = page === "discover" ? renderDiscover() : page === "search" ? renderSearch() : page === "library" ? renderLibrary() : page.startsWith("artist:") ? renderArtist() : page.startsWith("discography:") ? renderDiscography() : page.startsWith("album:") ? renderAlbum() : renderCollection();
+  view.innerHTML = isStatsPage() ? renderStats() : page === "discover" ? renderDiscover() : page === "search" ? renderSearch() : page === "library" ? renderLibrary() : page.startsWith("artist:") ? renderArtist() : page.startsWith("discography:") ? renderDiscography() : page.startsWith("album:") ? renderAlbum() : renderCollection();
   if (queueAddMode) view.insertAdjacentHTML('afterbegin', `<div class="queue-add-banner"><span>${h(tr("Use"))} ${icon('plus')} ${h(tr("beside a song to add it to your queue."))}</span><button class="secondary-btn" data-action="queue-add-done">${h(tr("Done"))}</button></div>`);
   const catalogPage = ["discover", "search"].includes(page) || /^(artist|album|discography):/.test(page);
   view.setAttribute("aria-busy", catalogPage && remoteStatus === "loading" && (page !== "search" || !!query));
@@ -878,7 +887,7 @@ function seekPlayback(seconds) {
   if (!Number.isFinite(length) || length <= 0) return false;
   const time = Math.min(length, Math.max(0, seconds));
   if (nativeAudio) nativeAudio.command("seek", String(time));
-  else audio.currentTime = time;
+  else { listening.reset(); audio.currentTime = time; }
   updateProgress(time, length);
   return true;
 }
@@ -912,7 +921,7 @@ function recordRecent(track, playedAt) {
   }
 }
 
-async function resolvePlaybackSource(track, force = false, offlineOnly = false) {
+async function resolvePlaybackSource(track, force = false, offlineOnly = false, preload = false) {
   if (track.source === 'local') {
     if (native && track.nativePath) return { url: linuxPlayback ? track.nativePath : native.convertFileSrc(track.nativePath) };
     const file = !native && track.fileId && await idbRequest(db.transaction('files').objectStore('files').get(track.fileId));
@@ -922,7 +931,12 @@ async function resolvePlaybackSource(track, force = false, offlineOnly = false) 
   }
   if (['monochrome', 'youtube', 'navidrome'].includes(track.source)) {
     const result = await resolveCatalogAudio(track, deviceStorage ? native : null,
-      async (operation, args) => (await preferServer(track)) || catalogSource(operation, args), force, offlineOnly);
+      async (operation, args) => {
+        const preferred = await preferServer(track);
+        if (preferred) return preferred;
+        if (preload && track.source === 'monochrome' && !sessionReady()) return null;
+        return catalogSource(operation, args);
+      }, force, offlineOnly);
     if (!result) return null;
     return { url: result.offline && !linuxPlayback ? native.convertFileSrc(result.url) : result.url, duration: result.duration };
   }
@@ -976,11 +990,13 @@ async function playAt(index, list = queue, force = false, playlistId = null) {
   updatePlayer();
   updateProgress(0, current.duration);
   if (nativeAudio) {
+    let serverResult;
     if (current.source === 'monochrome' && !library.downloads[current.id]?.nativePath) {
       try {
         const preferred = await preferServer(current);
         if (ticket !== playTicket) return;
         if (!preferred) await ensurePlaybackSession(force);
+        serverResult = preferred?.url || '';
       }
       catch (error) {
         if (ticket === playTicket) { loading = false; updatePlayIcons(); toast(String(error.message || error)); }
@@ -988,7 +1004,7 @@ async function playAt(index, list = queue, force = false, playlistId = null) {
       }
       if (ticket !== playTicket) return;
     }
-    nativeAudio.loadQueue(JSON.stringify({ bands: eq.values, tracks: androidQueue(), index, session: queueSession, language: appLanguage(), shuffle, repeat, volume: audio.muted ? 0 : Number($("#volume").value) / 100 }));
+    nativeAudio.loadQueue(JSON.stringify({ serverResult, statsOwner: library.cloud?.active, bands: eq.values, tracks: androidQueue(), index, session: queueSession, language: appLanguage(), shuffle, repeat, volume: audio.muted ? 0 : Number($("#volume").value) / 100 }));
     return;
   }
   try {
@@ -1083,11 +1099,13 @@ function clearPreload() {
 function primeNextTrack() {
   if (nativeAudio || !current || audio.entry !== current.queueKey) return;
   const streaming = isStreamingAudio(audio.src);
-  const offlineOnly = !streaming || navigator.onLine === false;
+  const offlineOnly = navigator.onLine === false;
   const index = nextQueueIndex(queue, queueIndex, shuffle && shuffleOrder, { repeat, ended: true });
   const upcoming = queue[index];
   const onDisk = upcoming?.source === 'local' || Boolean(library.downloads[upcoming?.id]?.nativePath);
-  const inWindow = onDisk ? !audio.paused : !offlineOnly && inPreloadWindow(audio);
+  // Never open a verification dialog for a speculative load.
+  const canStream = upcoming?.source === 'monochrome' ? sessionReady() : streaming;
+  const inWindow = onDisk ? !audio.paused : !offlineOnly && canStream && inPreloadWindow(audio);
   if (nextPreload?.key === upcoming?.queueKey && nextPreload?.fromKey === current.queueKey) return;
   clearPreload();
   if (!inWindow || !upcoming || index === queueIndex) return;
@@ -1095,7 +1113,7 @@ function primeNextTrack() {
   nextPreload = request;
   request.task = (async () => {
     try {
-      const source = await resolvePlaybackSource(upcoming, false, offlineOnly);
+      const source = await resolvePlaybackSource(upcoming, false, offlineOnly || onDisk, true);
       if (!source || request !== nextPreload || navigator.onLine === false && isStreamingAudio(source.url)) {
         if (source?.objectURL) URL.revokeObjectURL(source.objectURL);
         return false;
@@ -1306,7 +1324,7 @@ function trackMenu(id, playlistIndex) {
   const track = getTrack(id);
   if (!track) return;
   pendingTrack = id;
-  openDialog(`${dialogTop(track.title)}<p class="dialog-description">${h(track.artist)}</p><div class="dialog-menu">${library.tracks[id] && ['monochrome', 'youtube', 'navidrome'].includes(track.source) ? `<button class="menu-item" data-action="change-recording" data-id="${h(track.id)}">${icon("search")}${h(tr("Change recording"))}</button>` : ""}${canDownload(track) ? `<button class="menu-item" data-action="${library.downloads[track.id]?.nativePath ? "remove-download" : "download-track"}" data-id="${h(track.id)}">${icon("download")}${library.downloads[track.id]?.nativePath ? tr("Remove download") : tr("Download for offline listening")}</button>` : ""}<button class="menu-item" data-action="add-queue">${icon("queue")}${h(tr("Add to queue"))}</button><button class="menu-item" data-action="menu-like">${icon("heart")}${isLiked(id) ? tr("Remove from liked songs") : tr("Add to liked songs")}</button>${track.source === "monochrome" ? `<button class="menu-item" data-action="track-radio">${icon("disc")}${h(tr("Start artist mix"))}</button>${track.artists?.some(a => a.id) ? `<button class="menu-item" data-action="menu-artist">${icon("music")}${h(tr("Go to artist"))}</button>` : ""}${track.album?.id ? `<button class="menu-item" data-action="menu-album">${icon("disc")}${h(tr("Go to album"))}</button>` : ""}` : ""}<div class="menu-subtitle">${h(tr("ADD TO A PLAYLIST"))}</div>${library.playlists.map((p) => `<button class="menu-item" data-action="add-playlist-track" data-id="${h(p.id)}">${icon("music")}${h(p.name)}${p.trackIds.includes(id) ? icon("check") : ""}</button>`).join("")}<button class="menu-item" data-action="create-for-track">${icon("plus")}${h(tr("Create new playlist"))}</button>${playlist()?.trackIds[playlistIndex] === id ? `<div class="menu-subtitle">${h(tr("THIS PLAYLIST"))}</div><button class="menu-item" data-action="remove-playlist-track" data-index="${playlistIndex}">${icon("trash")}${h(tr("Remove from playlist"))}</button>` : ""}${track.source === "local" ? `<div class="menu-subtitle">${h(tr("LOCAL FILE"))}</div><button class="menu-item danger" data-action="remove-local">${icon("trash")}${h(tr("Remove imported copy"))}</button>` : ""}</div>`);
+  openDialog(`${dialogTop(track.title)}<p class="dialog-description">${h(track.artist)}</p><div class="dialog-menu">${library.tracks[id] && ['monochrome', 'youtube', 'navidrome', 'unmatched'].includes(track.source) ? `<button class="menu-item" data-action="change-recording" data-id="${h(track.id)}">${icon("search")}${h(tr("Change recording"))}</button>` : ""}${canDownload(track) ? `<button class="menu-item" data-action="${library.downloads[track.id]?.nativePath ? "remove-download" : "download-track"}" data-id="${h(track.id)}">${icon("download")}${library.downloads[track.id]?.nativePath ? tr("Remove download") : tr("Download for offline listening")}</button>` : ""}<button class="menu-item" data-action="add-queue">${icon("queue")}${h(tr("Add to queue"))}</button><button class="menu-item" data-action="menu-like">${icon("heart")}${isLiked(id) ? tr("Remove from liked songs") : tr("Add to liked songs")}</button>${track.source === "monochrome" ? `<button class="menu-item" data-action="track-radio">${icon("disc")}${h(tr("Start artist mix"))}</button>${track.artists?.some(a => a.id) ? `<button class="menu-item" data-action="menu-artist">${icon("music")}${h(tr("Go to artist"))}</button>` : ""}${track.album?.id ? `<button class="menu-item" data-action="menu-album">${icon("disc")}${h(tr("Go to album"))}</button>` : ""}` : ""}<div class="menu-subtitle">${h(tr("ADD TO A PLAYLIST"))}</div>${library.playlists.map((p) => `<button class="menu-item" data-action="add-playlist-track" data-id="${h(p.id)}">${icon("music")}${h(p.name)}${p.trackIds.includes(id) ? icon("check") : ""}</button>`).join("")}<button class="menu-item" data-action="create-for-track">${icon("plus")}${h(tr("Create new playlist"))}</button>${playlist()?.trackIds[playlistIndex] === id ? `<div class="menu-subtitle">${h(tr("THIS PLAYLIST"))}</div><button class="menu-item" data-action="remove-playlist-track" data-index="${playlistIndex}">${icon("trash")}${h(tr("Remove from playlist"))}</button>` : ""}${track.source === "local" ? `<div class="menu-subtitle">${h(tr("LOCAL FILE"))}</div><button class="menu-item danger" data-action="remove-local">${icon("trash")}${h(tr("Remove imported copy"))}</button>` : ""}</div>`);
 }
 
 async function addTrackToPlaylist(playlistId, trackId) {
@@ -1323,7 +1341,7 @@ async function addTrackToPlaylist(playlistId, trackId) {
 }
 
 function about() {
-  const version = updates?.version || "0.1.8 Beta";
+  const version = updates?.version || "0.1.9 Beta";
   openDialog(`${settingsHeader('about')}<div class="about-brand"><img data-app-icon src="${appIconPath()}" width="44" height="44" alt=""><h2>undertone.</h2></div><div class="about-list"><div><strong>${h(tr("Music, with less noise."))}</strong>${h(tr("No app account, ads, or subscription."))}</div><div><strong>${h(tr("Search Monochrome."))}</strong>${h(tr("Songs, artists, albums, and release tracks come from its public Tracks catalog."))}</div><div><strong>${h(tr("Artist mixes."))}</strong>${h(tr("Your listening and likes choose an artist, then mix more of their catalog. This source doesn’t currently provide similar-artist recommendations."))}</div><div><strong>${h(tr("Sound that follows your computer."))}</strong>${h(tr("Undertone has its own volume channel and uses your system’s default output."))}</div><div><strong>${h(tr("Listen offline."))}</strong>${h(tr("Download songs, albums, or playlists. Saved audio is used before an internet stream."))}</div><div><strong>${h(tr("Bring your Spotify library."))}</strong>${h(tr("Import playlists and Liked Songs from account-data JSON/ZIP files or playlist CSVs. Unmatched songs stay visible for review."))}</div><div><strong>${h(tr("Your collection stays yours."))}</strong>${h(tr("Imported files, downloads, and your library stay on this device. Connect your phone and PC to copy them over Wi-Fi."))}</div><div><strong>${h(tr("A few shortcuts."))}</strong>${h(tr("Space to play or pause. / to search. M to mute."))}</div></div><p class="about-version">Undertone ${h(version)} · ${platform === "ios" ? "iOS" : nativeAudio ? "Android" : platform === "windows" ? "Windows" : "Linux"}</p>`, 'settings-about');
 }
 
@@ -1427,6 +1445,7 @@ async function removeLocal(id) {
   if (!track || track.source !== "local") return;
   if (current?.id === id) {
     ++playTicket;
+    listening?.reset();
     clearPreload();
     audio.pause();
     audio.removeAttribute("src");
@@ -1618,8 +1637,7 @@ function setAccountServer(token) {
 
 async function preferServer(track) {
   if (!server || track.source !== 'monochrome') return null;
-  try { return await musicRequest('navidrome', { prefer: true, track }); }
-  catch { return null; }
+  return serverPreference(() => musicRequest('navidrome', { prefer: true, track }));
 }
 
 function navidromeSettings() {
@@ -1752,7 +1770,7 @@ function spotifyImportDialog() {
       ${state.phase === 'matching' ? `<button class="secondary-btn" data-action="spotify-pause">${h(tr("Pause matching"))}</button>` : unmatched.length && !resume ? `<button class="secondary-btn" data-action="spotify-retry">${h(tr("Match remaining recordings ({count})", { count: unmatched.length }))}</button>` : ''}
       ${state.phase === 'done' ? `<button class="secondary-btn" data-action="open-imported-library">${h(tr(target ? "Open playlist" : "Open your library"))}</button>` : ''}
     </div>
-    ${unmatched.length && state.phase !== 'matching' ? `<div class="import-errors"><h3>${h(tr('Recordings to review ({count})', { count: unmatched.length }))}</h3><p>${h(tr("These entries are preserved in their playlists and Liked Songs."))}</p>${unmatched.slice(0, 12).map(track => `<button class="unmatched-import" disabled><strong>${h(track.title)}</strong><span>${h(track.artist)}</span></button>`).join('')}</div>` : ''}`, 'spotify');
+    ${unmatched.length && state.phase !== 'matching' ? `<div class="import-errors"><h3>${h(tr('Recordings to review ({count})', { count: unmatched.length }))}</h3><p>${h(tr("These entries are preserved in their playlists and Liked Songs."))}</p>${unmatched.slice(0, 12).map(track => `<button class="unmatched-import" data-action="change-recording" data-id="${h(track.id)}"><strong>${h(track.title)}</strong><span>${h(track.artist)}</span></button>`).join('')}</div>` : ''}`, 'spotify');
 }
 
 async function readSpotifyFiles(files) {
@@ -2065,10 +2083,13 @@ async function playableRecording(track) {
 
 async function changeRecording(id, query = '') {
   const track = library.tracks[id];
-  if (!track || track.source === 'unmatched') return;
+  if (!track) return;
   const seed = track.importRecord || { title: track.title, artist: track.artist, album: track.album?.title, duration: track.duration };
-  const header = `${dialogTop(tr("Change recording"))}<p class="dialog-description">${h(seed.title)} · ${h(seed.artist)}</p>
-    <form id="recording-search" data-id="${h(id)}"><input class="dialog-input" name="query" aria-label="${h(tr("Search recordings"))}" value="${h(query)}" maxlength="300" required><button class="secondary-btn">${h(tr("Search"))}</button></form>`;
+  const different = track.title !== seed.title || track.artist !== seed.artist;
+  const header = `${dialogTop(tr(track.source === 'unmatched' ? "Choose recording" : "Change recording"))}
+    <p class="dialog-description">${h(seed.title)} · ${h(seed.artist)}</p>
+    ${different ? `<p class="dialog-description">${h(tr("Current recording"))}: ${h(track.title)} · ${h(track.artist)}</p>` : ''}
+    <form id="recording-search" data-id="${h(id)}"><input class="dialog-input" name="query" aria-label="${h(tr("Search recordings"))}" value="${h(query || seed.title)}" maxlength="300" required><button class="secondary-btn">${h(tr("Search"))}</button></form>`;
   openDialog(`${header}<p class="dialog-description">${h(tr("Finding candidates…"))}</p>`, 'recording-correction');
   const form = dialog.querySelector('#recording-search');
   try {
@@ -2156,6 +2177,8 @@ const account = accountSettings({
     queueIndex = -1;
     navigationHistory = [];
     spotifyState = null;
+    resolvedSpotifyTracks.clear();
+    recordingLookups.clear();
     query = '';
     $('#search').value = '';
     playlistSearchQueries.clear();
@@ -2261,12 +2284,18 @@ const actions = {
   "pick-recording": async button => {
     const track = getTrack(button.dataset.id);
     if (!track) return;
+    const oldId = button.dataset.oldId;
     const apply = async () => {
-      useSpotifyRecordings([[button.dataset.oldId, track]], { correction: true });
+      // An import job may finish while the picker is open.
+      const id = library.tracks[oldId] ? oldId : resolvedSpotifyTracks.get(oldId) ||
+        Object.values(library.tracks).find(item => importSources(item).includes(oldId))?.id;
+      if (!id || !useSpotifyRecordings([[id, track]], { correction: true }).size) return false;
       await saveLibrary();
+      return true;
     };
-    if (spotifyJob) await spotifyJob.withLibrary(apply); else await apply();
-    closeDialog(); render(); toast(tr("Recording updated."));
+    const updated = await (spotifyJob ? spotifyJob.withLibrary(apply) : apply());
+    closeDialog(); render();
+    if (updated) toast(tr("Recording updated."));
   },
   "open-imported-library": () => { closeDialog(); navigate(spotifyState?.targetPlaylistId ? 'playlist:' + spotifyState.targetPlaylistId : "library"); },
   "restore-output": async () => { await audio.restoreOutput(); $("#volume").value = Math.round(audio.volume * 100); library.volume = audio.volume; await saveLibrary(); updateVolume(); showAudioOutput(); },
@@ -2566,6 +2595,32 @@ $("#seek").addEventListener("change", () => {
   seekPlayback(Number($("#seek").value) / 1000 * length);
 });
 
+if (listening) {
+  const sample = () => listening.sample(library.cloud?.active, current, audio.currentTime, !audio.paused);
+  for (const type of ['play', 'pause', 'timeupdate']) audio.addEventListener(type, sample);
+  for (const type of ['error', 'ended']) audio.addEventListener(type, listening.reset);
+  window.addEventListener('pagehide', listening.reset);
+}
+// Also refresh across midnight, or on returning from Android background playback.
+let lastStatsHTML;
+let statsDate = new Date().toDateString();
+function refreshStats() {
+  if (document.hidden) return;
+  const today = new Date().toDateString();
+  if (today !== statsDate) {
+    if (listening) pruneStats(localStorage);
+    statsDate = today;
+  }
+  if (isStatsPage() && !account.locked && !view.contains(document.activeElement)) {
+    const html = renderStats();
+    if (html !== lastStatsHTML) {
+      lastStatsHTML = html;
+      view.innerHTML = html;
+    }
+  }
+}
+setInterval(refreshStats, 15000);
+document.addEventListener('visibilitychange', refreshStats);
 audio.addEventListener("play", () => { playing = true; updatePlayIcons(); });
 audio.addEventListener("pause", () => { playing = false; updatePlayIcons(); });
 audio.addEventListener("loadedmetadata", () => { if (current && Number.isFinite(audio.duration)) current.duration = audio.duration; updateProgress(); });
@@ -2700,6 +2755,7 @@ if (deviceStorage) {
 }
 try { await loadLibrary(); }
 catch (error) { console.error(error); toast(tr("Your saved library could not be opened. It has been left untouched. Restart the app before saving changes."), 10000); }
+if (storageReady && (desktop || nativeAudio)) warmPlaybackSession();
 if (storageReady) await account.start();
 else account.open();
 if (spotifyJob && storageReady) {

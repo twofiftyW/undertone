@@ -95,7 +95,7 @@ def dispatch(operation, args):
             return {'url': None}
         if track.get('source') == 'monochrome':
             import navidrome
-            if result := navidrome.resolve(track):
+            if result := navidrome.prefer(track):
                 return result
         return backend.dispatch('resolve', {'id': track.get('remoteId'), 'source': track.get('source'), 'track': track})
     if operation == 'parse_spotify':
