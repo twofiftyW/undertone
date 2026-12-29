@@ -105,13 +105,18 @@ def download(ident, source='monochrome', metadata=None):
     else:
         filename = ident + '.flac'
         url = monochrome.stream_url(ident)
-    destination = root / filename
+    return transfer(root / filename, url, source, metadata)
+
+
+def transfer(destination, url, source, metadata, *, timeout=540):
+    root = destination.parent
+    ident = destination.stem.removeprefix('youtube-')
     partial = root / (ident + f'.{uuid.uuid4().hex}.part')
     written = 0
     total = None
     validator = None
     failures = 0
-    deadline = time.monotonic() + 540
+    deadline = time.monotonic() + timeout
     try:
         with partial.open('xb') as output, requests.Session() as session:
             while total is None or written < total:
@@ -123,7 +128,12 @@ def download(ident, source='monochrome', metadata=None):
                     headers['If-Range'] = validator
                 start = written
                 try:
-                    with session.get(url, headers=headers, stream=True, timeout=(6, 30), allow_redirects=source != 'youtube') as response:
+                    if source == 'youtube':
+                        import youtube_audio
+                        request = youtube_audio.open_range(session, url, headers, (6, 15))
+                    else:
+                        request = session.get(url, headers=headers, stream=True, timeout=(6, 30), allow_redirects=True)
+                    with request as response:
                         if source == 'monochrome' and response.status_code == 401:
                             raise ValueError('Monochrome verification expired. Retry downloads to verify again.')
                         if response.status_code in {401, 403, 429}:
@@ -132,7 +142,7 @@ def download(ident, source='monochrome', metadata=None):
                         expected = int(response.headers.get('Content-Length') or 0)
                         if response.status_code == 206:
                             match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', response.headers.get('Content-Range', ''))
-                            if not match or int(match[1]) != start or int(match[2]) > end:
+                            if not match or int(match[1]) != start or not start <= int(match[2]) <= end or int(match[2]) >= int(match[3]):
                                 raise ValueError('The provider returned an invalid download range. Please retry.')
                             size = int(match[3])
                             expected = int(match[2]) - start + 1
@@ -157,7 +167,7 @@ def download(ident, source='monochrome', metadata=None):
                                 continue
                             if written == 0 and not valid_header(chunk, destination.suffix):
                                 raise ValueError('The provider did not return a supported audio file.')
-                            if written + len(chunk) > total or written + len(chunk) > MAX_AUDIO:
+                            if written + len(chunk) > min(total, start + expected, MAX_AUDIO):
                                 raise ValueError('The provider returned an incorrect audio size.')
                             if time.monotonic() > deadline:
                                 raise ValueError("The download took too long. Try again.")

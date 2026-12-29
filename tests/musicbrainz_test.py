@@ -31,6 +31,7 @@ class MusicBrainzTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.start_patch('backend.CACHE', self.root)
+        self.start_patch('youtube_audio.search', return_value={'tracks': []})
         self.http = self.start_patch('musicbrainz.requests.get', return_value=response([ROW]))
         self.search = self.start_patch('monochrome.search', return_value={'tracks': [WRONG]})
 

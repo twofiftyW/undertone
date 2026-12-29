@@ -97,7 +97,8 @@ def dispatch(operation, args):
             import navidrome
             if result := navidrome.prefer(track):
                 return result
-        return backend.dispatch('resolve', {'id': track.get('remoteId'), 'source': track.get('source'), 'track': track})
+        return backend.dispatch('resolve', {'id': track.get('remoteId'), 'source': track.get('source'),
+                                            'track': track, 'buffered': args.get('buffered') is True})
     if operation == 'parse_spotify':
         token = args.get('token', '')
         if not re.fullmatch(r'[a-f0-9]{32}', token):

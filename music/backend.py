@@ -1,4 +1,4 @@
-"""Shared catalog for Monochrome, Navidrome and opt-in YouTube search."""
+"""Shared catalog for Monochrome, Navidrome and YouTube."""
 from __future__ import annotations
 import concurrent.futures
 import hashlib
@@ -24,7 +24,7 @@ def cached(kind, args, fetch, ttl=3600, force=False):
     key = hashlib.sha256(json.dumps([kind, args], sort_keys=True).encode()).hexdigest()
     directory = CACHE
     limit = 200
-    if kind in ('recording-match-v6', 'musicbrainz-v1', 'spotify-track-v1'):
+    if kind in ('recording-match-v6', 'musicbrainz-v1', 'spotify-track-v1', 'youtube-match-v1'):
         # A single supported Spotify export can contain 20,000 distinct recordings.
         # Keep their results apart from the small browse cache and prune one bucket at a time.
         directory = CACHE / ('recordings' if kind == 'recording-match-v6' else kind) / key[:2]
@@ -134,6 +134,8 @@ def dispatch(operation, args):
                     # Server metadata stays outside the public catalog cache.
                     if not result.get('track'):
                         result = server_match(reference, result)
+                if not result.get('track') and not args.get('catalogOnly'):
+                    result = youtube_match(reference, result, force=force or bool(args.get('rematch')))
                 if reference is not seed:
                     return {**result, 'spotify': {'title': reference['title'], 'artist': reference['artist']}}
                 return result
@@ -201,7 +203,7 @@ def dispatch(operation, args):
     if operation == "resolve":
         if args.get('source') == 'youtube':
             import youtube_audio
-            return youtube_audio.resolve(ident)
+            return youtube_audio.playback(ident, buffered=args.get('buffered') is True)
         recording = args.get("track") or {}
         if args.get("source") == "navidrome":
             import navidrome
@@ -266,6 +268,26 @@ def match_recording(seed, *, deep=False):
         result = {'track': None, 'candidates': [], 'reason': str(error), 'error': True}
     # Even a failed public search should not prevent a server match.
     return server_match(seed, result) if deep and result.get('error') else result
+
+
+def youtube_match(seed, result, *, force=False):
+    """Try YouTube only after the public and personal catalogs miss."""
+    import youtube_audio
+    title = monochrome._FEATURE.sub('', str(seed.get('title') or '')[:500]).strip()
+    artist = str(seed.get('artist') or '')[:500].strip()
+    if not title or not artist or not isinstance(seed.get('title'), str) or not isinstance(seed.get('artist'), str):
+        return result
+    query = f'{title[:180]} {artist[:119]}'
+    try:
+        hits = cached('youtube-match-v1', query, lambda: youtube_audio.search(query), 1800, force)
+        track = youtube_audio.choose_recording(seed, hits['tracks'])
+    except (OSError, ValueError):
+        # Do not pause a whole import or cache a failed provider lookup as a miss.
+        return result
+    if not track:
+        return result
+    return {**result, 'track': track, 'reason': '', 'error': False,
+            'candidates': [track, *result.get('candidates', [])[:5]]}
 
 
 def server_match(seed, result):

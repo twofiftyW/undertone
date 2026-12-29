@@ -93,7 +93,7 @@ class PlaybackService : Service() {
     }
 
     // The same load can move from the queue to the foreground while it is still resolving or buffering.
-    private class TrackLoad(val key: String) {
+    private class TrackLoad(val key: String, val buffered: Boolean = false) {
         var media: MediaPlayer? = null
         var streaming = false
         var ready = false
@@ -280,7 +280,7 @@ class PlaybackService : Service() {
         publishQueue()
     }
 
-    private fun playbackUri(track: JSONObject, offlineOnly: Boolean, serverResult: String?): String? {
+    private fun playbackUri(track: JSONObject, offlineOnly: Boolean, serverResult: String?, buffered: Boolean): String? {
         val id = track.optString("remoteId")
         val source = track.optString("source")
         if (source == "monochrome" && MONOCHROME_ID.matches(id)) {
@@ -298,14 +298,14 @@ class PlaybackService : Service() {
                 return uri.build().toString()
             }
         }
-        val result = Engine.call(applicationContext, "resolve_track", JSONObject().put("track", track).put("offlineOnly", offlineOnly))
+        val result = Engine.call(applicationContext, "resolve_track", JSONObject().put("track", track).put("offlineOnly", offlineOnly).put("buffered", buffered))
         return if (result.isNull("url")) null else result.getString("url")
     }
 
     private fun resolveTrack(load: TrackLoad, track: JSONObject, offlineOnly: Boolean = false, serverResult: String? = null) {
         workers.execute {
             try {
-                val uri = playbackUri(track, offlineOnly, serverResult)
+                val uri = playbackUri(track, offlineOnly, serverResult, load.buffered)
                 if (uri == null) { handler.post { if (load === nextLoad) load.failed = true }; return@execute }
                 require(validSource(uri))
                 handler.post {
@@ -510,7 +510,14 @@ class PlaybackService : Service() {
     }
 
     private fun loadFailed(load: TrackLoad, message: String) {
-        if (activeLoad === load) fail(message)
+        if (activeLoad === load && load.streaming && !load.ready && !load.buffered &&
+            tracks.optJSONObject(index)?.optString("source") == "youtube") {
+            // Retry once from a verified file. A new load ignores late callbacks from the old player.
+            val retry = TrackLoad(load.key, buffered = true)
+            activeLoad = retry
+            load.media?.release()
+            resolveTrack(retry, tracks.getJSONObject(index))
+        } else if (activeLoad === load) fail(message)
         else if (nextLoad === load) {
             try { player?.setNextMediaPlayer(null) } catch (_: IllegalStateException) { }
             load.media?.release()

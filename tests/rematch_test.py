@@ -23,6 +23,7 @@ class RematchTest(unittest.TestCase):
         self.settings = self.mock('navidrome.settings', return_value={'server': 'mock'})
         self.server = self.mock('navidrome.songs', return_value=[PRIVATE])
         self.search = self.mock('monochrome.search', return_value={'tracks': [WRONG]})
+        self.youtube = self.mock('youtube_audio.search', return_value={'tracks': []})
         self.mb = self.mock('musicbrainz.fetch', return_value={'recordings': []})
 
     def mock(self, *args, **kwargs):
@@ -39,6 +40,7 @@ class RematchTest(unittest.TestCase):
         self.server.assert_called_once_with({'server': 'mock'}, 'Destination')
         self.assertEqual(self.search.call_count, 2)
         self.mb.assert_not_called()
+        self.youtube.assert_not_called()
 
     def test_server_match_survives_public_failure_without_leaking_to_cache(self):
         self.search.side_effect = ValueError('offline')
@@ -56,6 +58,7 @@ class RematchTest(unittest.TestCase):
         self.assertEqual([x.args[0] for x in self.search.call_args_list], [
             'Destination', 'Destination Lil Wretched', 'Lil Wretched Destination', 'Jupiluxe Destination'])
         self.mb.assert_not_called()
+        self.youtube.assert_not_called()
 
     def test_wrong_version_duration_or_lead_cannot_be_promoted(self):
         self.server.return_value = [{**PRIVATE, 'duration': 200}, {**PRIVATE, 'artist': 'Jupiluxe'},
@@ -69,6 +72,49 @@ class RematchTest(unittest.TestCase):
         self.search.assert_called_once_with('Destination')
         self.server.assert_not_called()
         self.mb.assert_not_called()
+        self.youtube.assert_not_called()
+
+    def test_import_rematch_and_picker_isolation(self):
+        self.settings.return_value = None
+        video = dict(RIGHT, source='youtube', id='youtube:abcd-E_0123', remoteId='abcd-E_0123',
+                     title='Lil Wretched x Jupiluxe - Destination (Official Audio)', artist='Lil Wretched')
+        self.youtube.return_value = {'tracks': [video]}
+        picked = backend.dispatch('match', {'tracks': [SEED], 'catalogOnly': True})['matches'][0]
+        self.assertIsNone(picked['track'])
+        self.youtube.assert_not_called()
+        for deep in [False, False, True]:
+            result = self.match(deep)
+            self.assertEqual(result['track']['id'], video['id'])
+            self.assertEqual(result['track']['title'], SEED['title'])
+            self.assertEqual(result['track']['artist'], SEED['artist'])
+            self.assertFalse(result['error'])
+        self.assertEqual(self.youtube.call_count, 2)  # cached import, forced rematch
+        self.youtube.assert_called_with('Destination Lil Wretched, Jupiluxe')
+
+    def test_youtube_recovers_from_catalog_failure_and_retries_provider_errors(self):
+        self.settings.return_value = None
+        self.search.side_effect = ValueError('offline')
+        self.youtube.side_effect = [ValueError('busy'), {'tracks': [dict(RIGHT, source='youtube', id='youtube:abcd-E_0123')]}]
+        self.assertTrue(self.match(False)['error'])
+        result = self.match(False)
+        self.assertFalse(result['error'])
+        self.assertEqual(result['track']['source'], 'youtube')
+
+    def test_youtube_rejects_mismatches_and_ambiguous_results(self):
+        import youtube_audio as yt
+        seed = {'title': 'Say No Mo', 'artist': 'VOLT VISION, Beneath My Shade', 'duration': 124}
+        video = dict(seed, title='Say No Mo (feat. Beneath My Shade)', artist='VOLT VISION', topic=True)
+        for bad in [dict(video, artist='Gucci Mane'), dict(video, title='Say No More (feat. Beneath My Shade)'),
+                    dict(video, title='Say No Mo'), dict(video, title=video['title'] + ' (slowed)'),
+                    dict(video, title='warm it up'), dict(video, duration=130), dict(video, duration=0)]:
+            self.assertIsNone(yt.choose_recording(seed, [bad]))
+        self.assertIsNone(yt.choose_recording(seed, [video, dict(video, id='other')]))
+        self.assertTrue(yt.choose_recording(seed, [dict(video, topic=False), video])['topic'])
+        seed = {'title': 'BARKING AT THE COPS (feat. DJ XBOX360, GROWMANE & MASKFACE CRICK)', 'artist': 'Towa'}
+        hit = dict(seed, duration=123, topic=True)
+        self.assertEqual(yt.choose_recording(seed, [hit])['title'], seed['title'])
+        self.assertIsNone(yt.choose_recording(seed, [dict(hit, title='warm it up')]))
+        self.assertIsNone(yt.choose_recording(seed, [dict(hit, topic=False)]))
 
 
 if __name__ == '__main__':

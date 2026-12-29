@@ -54,7 +54,8 @@ def match_import():
 
 # The old cache could contain a false miss. A plain retry after reconnection must
 # find the song even after upgrading with that old cache entry still on disk.
-with TemporaryDirectory() as directory, patch('backend.CACHE', Path(directory)):
+with TemporaryDirectory() as directory, patch('backend.CACHE', Path(directory)), \
+     patch('youtube_audio.search', return_value={'tracks': []}):
     cached('recording-match-v2', seed, lambda: {'track': None, 'candidates': []})
     with patch('backend.monochrome.search', side_effect=[ValueError('offline'), {'tracks': [normalized]}]) as primary:
         assert match_import()['error'] is True
@@ -65,6 +66,7 @@ with TemporaryDirectory() as directory, patch('backend.CACHE', Path(directory)):
 # Keep partial candidates available after a complete miss.
 other = {**normalized, 'title': 'An alternative recording'}
 with TemporaryDirectory() as directory, patch('backend.CACHE', Path(directory)), \
+     patch('youtube_audio.search', return_value={'tracks': []}), \
      patch('backend.musicbrainz.fetch', return_value={'recordings': []}), \
      patch('backend.monochrome.search', return_value={'tracks': [other]}) as primary:
     complete = match_import()
@@ -124,7 +126,8 @@ with ThreadingHTTPServer(('127.0.0.1', 0), CatalogHandler) as server:
         server.shutdown()
         serving.join()
 
-with TemporaryDirectory() as folder, patch('backend.CACHE', Path(folder)):
+with TemporaryDirectory() as folder, patch('backend.CACHE', Path(folder)), \
+     patch('youtube_audio.search', return_value={'tracks': []}):
     first = {'id': 'first-candidate'}
     second = {'id': 'second-candidate'}
     with patch('backend.match_recording', return_value={'track': None, 'candidates': [first, second]}):

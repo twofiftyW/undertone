@@ -555,7 +555,7 @@ function rematchDialog() {
   const targets = rematchTargets(library, scope);
   openDialog(`${dialogTop(tr('Rematch songs'))}
     <p class="dialog-description"><strong>${h(name)} · ${h(countLabel(targets.size))}</strong></p>
-    <p class="dialog-description">${h(tr(targets.size ? 'Check imported songs again using their original titles and artists. Clear matches update across your library. If several imports share a recording, only this selection changes. Manual picks are skipped.' : 'No imported songs to rematch here. Manual picks are skipped.'))}</p>
+    <p class="dialog-description">${h(tr(targets.size ? 'Check original titles and artists again. Try YouTube if no clear match is found. Clear matches update across your library. If several imports share a recording, only this selection changes. Manual picks are skipped.' : 'No imported songs to rematch here. Manual picks are skipped.'))}</p>
     <div class="dialog-buttons"><button class="secondary-btn" data-action="close-dialog">${h(tr(targets.size ? 'Cancel' : 'Close'))}</button>
     ${targets.size ? `<button class="primary-btn" id="start-rematch">${h(tr('Start rematch'))}</button>` : ''}</div>`, 'rematch-confirm');
   const start = dialog.querySelector('#start-rematch');
@@ -1042,6 +1042,7 @@ async function resolvePlaybackSource(track, force = false, offlineOnly = false, 
         const preferred = await preferServer(track);
         if (preferred) return preferred;
         if (preload && track.source === 'monochrome' && !sessionReady()) return null;
+        if (track.source === 'youtube' && force && desktop) args.buffered = true;
         return catalogSource(operation, args);
       }, force, offlineOnly);
     if (!result) return null;
@@ -1127,7 +1128,16 @@ async function playAt(index, list = queue, force = false, playlistId = null) {
     objectURL = source.objectURL;
     if (!bufferedSource) audio.setSource(source.url, recording.queueKey);
     mediaMetadata();
-    await audio.play();
+    try {
+      await audio.play();
+    } catch (error) {
+      if (ticket !== playTicket || !desktop || recording.source !== 'youtube' || force ||
+          !isStreamingAudio(source.url) || ['AbortError', 'NotAllowedError'].includes(error?.name)) throw error;
+      const retry = await resolvePlaybackSource(recording, true);
+      if (ticket !== playTicket) return;
+      audio.setSource(retry.url, recording.queueKey);
+      await audio.play();
+    }
     if (ticket !== playTicket) return;
     recordRecent(current);
     primeNextTrack();
@@ -1909,7 +1919,7 @@ function spotifyImportDialog() {
     ? `<button class="primary-btn" data-action="spotify-retry">${h(tr("Resume matching"))}</button><p class="import-help">${h(tr("Your collections are saved. Continue matching without choosing the export again."))}</p>` : '';
   const selected = state.collections.filter(item => item.selected !== false);
   openDialog(`${dialogTop(tr(state.yandex ? 'Import from Yandex Music' : 'Import from Spotify'))}
-    <p class="dialog-description">${h(target ? tr("Add tracks to “{name}” in export order.", { name: target.name }) : tr("Bring your playlists and Liked Songs into Undertone. Songs are matched to the Undertone catalog; anything unmatched stays visible for review."))}</p>
+    <p class="dialog-description">${h(target ? tr("Add tracks to “{name}” in export order. We’ll check the catalog first, then YouTube.", { name: target.name }) : tr("We’ll check the catalog first, then YouTube. You can review songs without a clear match."))}</p>
     ${spotifyBackgroundPanel()}${resume}
     <div class="spotify-import-tools"><button class="primary-btn" data-action="spotify-files" ${busy ? 'disabled' : ''}>${h(tr("Choose export files"))}</button>${state.yandex ? '' : `<button class="secondary-btn" data-action="spotify-help">${h(tr("Get Spotify account data"))}</button>`}
       ${!state.yandex && (desktop || platform === 'android') ? `<button class="secondary-btn" data-action="spotify-api" ${busy ? 'disabled' : ''}>Spotify Web API</button>` : ''}</div>
@@ -2252,7 +2262,7 @@ async function changeRecording(id, query = '', youtube = false) {
   const form = dialog.querySelector('#recording-search');
   try {
     const result = query ? await musicRequest('search', youtube ? { query, source: 'youtube' } : { query })
-      : await musicRequest('match', { tracks: [seed] });
+      : await musicRequest('match', { tracks: [seed], catalogOnly: true });
     const candidates = (query ? result.tracks : result.matches[0]?.candidates || []).filter(item => item.id !== id).slice(0, 10);
     if (!dialog.open || !form.isConnected) return;
     registerCatalog({ tracks: candidates });
@@ -2814,6 +2824,7 @@ audio.addEventListener('trackchange', event => {
 });
 audio.addEventListener("error", () => {
   if (!current || !audio.src) return;
+  if (loading && desktop && current.source === 'youtube') return; // playAt owns startup recovery.
   if (audio instanceof BrowserPlayer && audio.entry !== current.queueKey) return;
   clearPreload();
   playing = loading = false;
