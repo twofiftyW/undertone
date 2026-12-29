@@ -15,7 +15,9 @@
 .ls-bars i[style="height:0%"] { background:var(--border) }
 .ls-bars>span::after { content:attr(data-label); position:absolute; top:calc(100% + 9px); text-indent:0 }
 .ls-art { display:grid; place-items:center; width:42px; aspect-ratio:1; overflow:hidden; background:var(--surface-raised); border-radius:8px; color:var(--muted) }
-.ls-round { border-radius:50%!important }
+.ls-round { border-radius:50%!important; background:linear-gradient(145deg,var(--art-light),var(--art-dark)); color:var(--accent-soft); font-weight:700; position:relative }
+.ls-winner .ls-round { font-size:2em }
+.ls-art.ls-round img { position:absolute; inset:0; object-position:50% 35% }
 .ls-art>.icon { width:37%; height:37% }
 .ls-art img { width:100%;height:100%;object-fit:cover }
 .ls-winner .ls-art { width:100%; max-width:200px; align-self:center; border-radius:11px; margin-top:auto }

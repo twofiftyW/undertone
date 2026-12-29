@@ -44,6 +44,7 @@ internal class ListeningStats(context: Context) {
                 rows.toString()
             }.getOrDefault("[]")
         }.get()
+        private val artistId = Regex("mono:artist:[0-9]{17,20}")
         private fun image(url: String) = if (url.startsWith("https://") && url.length <= 1024) url else ""
     }
 
@@ -64,6 +65,7 @@ internal class ListeningStats(context: Context) {
         metadata = JSONObject().put("id", song).put("title", track.optString("title").take(300))
             .put("artist", track.optString("artist").take(300))
             .put("primary", primary?.optString("name").orEmpty().take(300))
+            .put("artistId", primary?.optString("id")?.takeIf { artistId.matches(it) }.orEmpty())
             .put("portrait", image(primary?.optString("artwork").orEmpty()))
             .put("artwork", image(track.optString("artwork"))).toString()
     }

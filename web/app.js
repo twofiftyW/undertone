@@ -1,5 +1,6 @@
 import { rematchTargets, scanRecordings, rematchChanges } from './rematch.js';
 import { desktopListening, pruneStats } from './listening.js';
+import { statsPortraits } from './stats-portraits.js';
 import { listeningView } from './listening-view.js';
 import { playbackIndices, queueMarkup, queueSections } from './queue.js';
 import { preferences, storePreferences, setScale } from './preferences.js';
@@ -104,6 +105,7 @@ let seeking = false;
 const tracks = new Map();
 const catalogCache = new Map();
 const artists = new Map();
+const fillStatsPortraits = statsPortraits(musicRequest, artists);
 const albums = new Map();
 const discographies = new Map();
 const albumRequests = new Map();
@@ -672,7 +674,7 @@ function renderSidebar() {
 function isStatsPage() { return page === 'stats' || page.startsWith('stats:'); }
 function renderStats() {
   listening?.flush();
-  return listeningView({ page, owner: library.cloud?.active, nativeAudio, h, art, icon });
+  return listeningView({ page, owner: library.cloud?.active, nativeAudio, h, art, icon, getTrack });
 }
 function render() {
   const focused = document.activeElement;
@@ -682,6 +684,7 @@ function render() {
   document.body.classList.toggle("album-page", page.startsWith("album:"));
   document.body.classList.toggle("discography-page", page.startsWith("discography:"));
   view.innerHTML = isStatsPage() ? renderStats() : page === "discover" ? renderDiscover() : page === "search" ? renderSearch() : page === "library" ? renderLibrary() : page.startsWith("artist:") ? renderArtist() : page.startsWith("discography:") ? renderDiscography() : page.startsWith("album:") ? renderAlbum() : renderCollection();
+  if (isStatsPage()) fillStatsPortraits(view);
   if (queueAddMode) view.insertAdjacentHTML('afterbegin', `<div class="queue-add-banner"><span>${h(tr("Use"))} ${icon('plus')} ${h(tr("beside a song to add it to your queue."))}</span><button class="secondary-btn" data-action="queue-add-done">${h(tr("Done"))}</button></div>`);
   const catalogPage = ["discover", "search"].includes(page) || /^(artist|album|discography):/.test(page);
   view.setAttribute("aria-busy", catalogPage && remoteStatus === "loading" && (page !== "search" || !!query));
@@ -2807,6 +2810,7 @@ function refreshStats() {
     if (html !== lastStatsHTML) {
       lastStatsHTML = html;
       view.innerHTML = html;
+      fillStatsPortraits(view);
     }
   }
 }
