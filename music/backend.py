@@ -13,6 +13,7 @@ import time
 engine_directory = Path(__file__).resolve().parent
 sys.path[:0] = [str(engine_directory / "vendor"), str(engine_directory)]
 import monochrome
+import musicbrainz
 
 CACHE = Path(os.environ.get("UNDERTONE_CACHE_DIR", Path.home() / ".cache/undertone/catalog"))
 MATCH_BATCH = 8
@@ -23,10 +24,10 @@ def cached(kind, args, fetch, ttl=3600, force=False):
     key = hashlib.sha256(json.dumps([kind, args], sort_keys=True).encode()).hexdigest()
     directory = CACHE
     limit = 200
-    if kind == 'recording-match-v5':
+    if kind in ('recording-match-v6', 'musicbrainz-v1'):
         # A single supported Spotify export can contain 20,000 distinct recordings.
         # Keep their results apart from the small browse cache and prune one bucket at a time.
-        directory = CACHE / 'recordings' / key[:2]
+        directory = CACHE / ('recordings' if kind == 'recording-match-v6' else 'musicbrainz') / key[:2]
         limit = 100
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (key + ".json")
@@ -40,7 +41,7 @@ def cached(kind, args, fetch, ttl=3600, force=False):
             except (OSError, ValueError):
                 pass
     result = fetch()
-    if isinstance(result, dict) and result.get('error'):
+    if isinstance(result, dict) and (result.get('error') or result.get('incomplete')):
         return result
     with tempfile.NamedTemporaryFile(mode='w', dir=directory, suffix='.tmp', delete=False, encoding='utf-8') as output:
         temporary = Path(output.name)
@@ -121,7 +122,7 @@ def dispatch(operation, args):
             if not isinstance(seed, dict):
                 return {"track": None, "candidates": [], "reason": "Invalid recording metadata"}
             try:
-                return cached("recording-match-v5", seed, lambda: match_recording(seed), 43200, force)
+                return cached("recording-match-v6", seed, lambda: match_recording(seed), 43200, force)
             except ValueError as error:
                 return {"track": None, "candidates": [], "reason": str(error), "error": True}
         unique = {json.dumps(seed, sort_keys=True): seed for seed in seeds}
@@ -240,10 +241,25 @@ def personalized_home(args, force):
 
 def match_recording(seed):
     try:
-        result = monochrome.match_recording(seed)
+        return monochrome.match_recording(seed, on_miss=musicbrainz_match)
     except ValueError as error:
-        result = {'track': None, 'candidates': [], 'reason': str(error), 'error': True}
-    return result
+        return {'track': None, 'candidates': [], 'reason': str(error), 'error': True}
+
+
+def musicbrainz_match(seed, result, candidates):
+    text = musicbrainz.query(seed)
+    if not text:
+        return result
+    # Busy or unavailable metadata services should neither pause an import
+    # nor leave a twelve-hour negative entry in the recording cache.
+    try:
+        data = cached('musicbrainz-v1', text, lambda: musicbrainz.fetch(CACHE, text), 86400)
+    except OSError:
+        return {**result, 'incomplete': True}
+    if data.get('error'):
+        return {**result, 'incomplete': True}
+    recording = musicbrainz.identify(seed, data['recordings'])
+    return musicbrainz.refine(seed, result, candidates, recording) if recording else result
 
 
 if __name__ == "__main__":

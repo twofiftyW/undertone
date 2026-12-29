@@ -65,6 +65,7 @@ with TemporaryDirectory() as directory, patch('backend.CACHE', Path(directory)):
 # Keep partial candidates available after a complete miss.
 other = {**normalized, 'title': 'An alternative recording'}
 with TemporaryDirectory() as directory, patch('backend.CACHE', Path(directory)), \
+     patch('backend.musicbrainz.fetch', return_value={'recordings': []}), \
      patch('backend.monochrome.search', return_value={'tracks': [other]}) as primary:
     complete = match_import()
     assert not complete.get('error') and complete['candidates'] == [other] and complete['track'] is None

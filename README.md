@@ -66,13 +66,15 @@ Select **From Yandex Music**. Paste a public playlist link or choose a JSON play
 
 Playlist positions and repeated entries are retained. Existing liked-song membership is preserved and deduplicated when matches resolve to the same recording. Spotify identifiers are kept as metadata. You can close the dialog and listen while matching continues. **Pause matching** stops after the current batch.
 
-Export files are parsed on this device. Only song metadata needed for matching is looked up in the music catalog. ZIP files are read without extracting their contents; unrelated account-data JSON files are skipped. Supported limits are 32 MB per uploaded file, 100 MB of relevant expanded ZIP contents, and 20,000 song entries per import.
+Export files are parsed on this device. Only song metadata needed for matching is looked up in the music catalog and, for unresolved songs, MusicBrainz. ZIP files are read without extracting their contents; unrelated account-data JSON files are skipped. Supported limits are 32 MB per uploaded file, 100 MB of relevant expanded ZIP contents, and 20,000 song entries per import.
 
 On Android, confirming a Spotify import starts background matching. You can leave the app or turn off the screen. Tap the import notification or choose **Import → From Spotify** to see progress and resume after an interruption.
 
 On Windows and Linux, Spotify matching continues after you minimize or close the window. Reopen Undertone to apply the saved results. The progress button below the search bar opens the import controls, where you can pause or resume. Desktop notifications report completion or a connection interruption when your system allows them.
 
 Imports search by title first, then narrow the search with the lead artist. An uncertain suggestion stays unmatched. Select **Choose recording** on the row or open a song’s menu → **Change recording** to search and pick the right version. Manual choices for imports sync with your account and are remembered even if you remove and later reimport the song. Older matches are not silently replaced.
+
+If the catalog has no clear match, the desktop and Android apps consult [MusicBrainz](https://musicbrainz.org/) by ISRC (recording code) or title and lead artist. An unambiguous result can resolve spelling differences, identify alternate artist credits, or distinguish recordings by duration and code. **Choose recording** shows the MusicBrainz reference separately from playable catalog results. MusicBrainz provides metadata, not audio. No account or API key is needed. Lookups are limited to one per second per installation, and successful responses are cached locally for a day. If MusicBrainz is busy, the catalog suggestions stay available.
 
 To recheck past imports, select **Your library → Rematch songs** or use **Rematch songs** in Liked songs or an individual playlist. Confirm the number of songs, then choose **Start rematch**. The app checks original import details again, including songs with earlier automatic matches. You can hide the progress panel or cancel before saving. Clear matches update all occurrences of the song in your library. Manual picks, local files and uncertain results stay as they are.
 

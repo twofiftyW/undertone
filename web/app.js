@@ -2173,6 +2173,10 @@ async function changeRecording(id, query = '') {
     const candidates = (query ? result.tracks : result.matches[0]?.candidates || []).filter(item => item.id !== id).slice(0, 10);
     registerCatalog({ tracks: candidates });
     if (!dialog.open || !form.isConnected) return;
+    const reference = result.matches?.[0]?.musicbrainz;
+    if (reference) {
+      form.insertAdjacentHTML('beforebegin', `<p class="dialog-description"><strong>MusicBrainz</strong> · ${h(reference.title)} — ${h(reference.artist)}</p>`);
+    }
     form.insertAdjacentHTML('afterend', `<div class="match-candidates">${candidates.length ? candidates.map(candidate =>
       `<button class="match-candidate" data-action="pick-recording" data-old-id="${h(id)}" data-id="${h(candidate.id)}"><span class="thumb art-placeholder">${art(candidate)}</span><span><strong>${h(candidate.title)}</strong><small>${h(candidate.artist)} · ${h(candidate.album?.title || '')}</small></span><span>${formatTime(candidate.duration)}</span></button>`).join('') : `<p>${h(tr("Try searching for another recording."))}</p>`}</div>`);
     dialog.lastElementChild.remove();

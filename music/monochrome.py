@@ -198,7 +198,12 @@ def _credits(value):
     return [name for part in _CREDIT.split(value) if (name := _key(part))]
 
 
-def match_recording(seed):
+def isrc_key(value):
+    code = re.sub(r'[-\s]', '', str(value or '')).upper()
+    return code if re.fullmatch(r'[A-Z]{2}[A-Z0-9]{3}[0-9]{7}', code) else ''
+
+
+def match_recording(seed, *, on_miss=None):
     """Search the title, then disambiguate a miss with the lead artist."""
     title = _FEATURE.sub('', str(seed.get('title') or '')[:500]).strip()
     artist = str(seed.get('artist') or '')[:500].strip()
@@ -214,7 +219,11 @@ def match_recording(seed):
     except ValueError as error:
         # Show available suggestions but don't cache a partial lookup as a miss.
         return {**result, 'error': True, 'reason': str(error)}
-    return choose_recording(seed, unique(candidates + more))
+    candidates = unique(candidates + more)
+    result = choose_recording(seed, candidates)
+    if not result['track'] and on_miss:
+        return on_miss(seed, result, candidates)
+    return result
 
 
 def choose_recording(seed, candidates):
@@ -228,7 +237,7 @@ def choose_recording(seed, candidates):
     except (TypeError, ValueError):
         duration = 0
     album = _key(seed.get('album'))
-    isrc = str(seed.get('isrc') or '').strip().upper()
+    isrc = isrc_key(seed.get('isrc')) or str(seed.get('isrc') or '').strip().upper()
     ranked = []
     for candidate in candidates:
         other_title = _key(_FEATURE.sub('', candidate['title']))
@@ -236,7 +245,7 @@ def choose_recording(seed, candidates):
         credits = [name for credit in names for name in _credits(credit)]
         # A featured credit alone (or a substring of an artist) is not a match.
         artist_matches = bool(credits and credits[0] == wanted[0] and set(wanted) <= set(credits))
-        other_isrc = str(candidate.get('isrc') or '').strip().upper()
+        other_isrc = isrc_key(candidate.get('isrc')) or str(candidate.get('isrc') or '').strip().upper()
         identified = bool(isrc and other_isrc)
         delta = abs(candidate['duration'] - duration) if duration else 0
         same_title = title == other_title
