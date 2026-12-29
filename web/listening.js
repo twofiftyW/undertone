@@ -37,6 +37,8 @@ export function summarize(rows, week) {
     const artist = artists.get(key) || { name, ms: 0 };
     artist.ms += row.ms;
     artist.artwork ||= row.portrait;
+    artist.artistId ||= row.artistId;
+    artist.catalogArtist ||= row.catalogArtist;
     artists.set(key, artist);
   }
   const rank = map => [...map.values()].sort((a,b) => b.ms - a.ms);
@@ -72,7 +74,8 @@ export function desktopListening(storage) {
     const id = 'song:' + track.id;
     const primary = track.artists?.[0];
     data[id] = { day, ms: (data[id]?.ms || 0) + ms, id: track.id, title: track.title, artist: track.artist,
-      primary: primary?.name, portrait: image(primary?.artwork), artwork: image(track.artwork) };
+      primary: primary?.name, artistId: /^mono:artist:[0-9]{17,20}$/.test(primary?.id) ? primary.id : '',
+      portrait: image(primary?.artwork), artwork: image(track.artwork) };
     try { storage.setItem(key, JSON.stringify(data)); } catch { /* Do not interrupt playback on quota errors. */ }
   }
   function add(owner, track, day, ms) {

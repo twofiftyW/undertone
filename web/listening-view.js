@@ -1,10 +1,12 @@
+import { statsCredit } from './stats-portraits.js';
 import { weeks, readStats, summarize } from './listening.js';
 import { appLanguage, tr } from './i18n.js';
 
-export function listeningView({ page, owner, nativeAudio, h, art, icon }) {
+export function listeningView({ page, owner, nativeAudio, h, art, icon, getTrack = () => null }) {
   const dates = weeks();
   const rows = !owner ? [] : nativeAudio ? JSON.parse(nativeAudio.listeningStats(owner)) : readStats(localStorage, owner, dates);
-  const history = dates.map(week => summarize(rows, week));
+  const credits = rows.map(row => ({ ...row, ...statsCredit(row, getTrack) }));
+  const history = dates.map(week => summarize(credits, week));
   const selected = history.find(w => page === 'stats:' + w.key) || history[0];
   const current = selected === history[0];
   const locale = appLanguage();
@@ -16,7 +18,13 @@ export function listeningView({ page, owner, nativeAudio, h, art, icon }) {
   };
   const minutes = ms => ms && ms < 60000 ? '&lt;1' : number.format(Math.floor(ms / 60000));
   const duration = ms => `${minutes(ms)} ${tr('min')}`;
-  const cover = (item, artist = false) => `<span class="ls-art ${artist ? 'ls-round' : ''}">${item?.artwork ? art(item) : icon(artist ? 'performer' : 'music')}</span>`;
+  const cover = (item, artist = false) => {
+    if (artist && item) {
+      const initials = item.name.split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase();
+      return `<span class="ls-art ls-round" aria-hidden="true" data-stats-artist="${h(item.name)}" data-artist-id="${h(item.artistId || '')}" data-portrait="${h(item.artwork || '')}" data-catalog="${item.catalogArtist ? '1' : ''}">${h(initials)}</span>`;
+    }
+    return `<span class="ls-art ${artist ? 'ls-round' : ''}">${item?.artwork ? art(item) : icon(artist ? 'performer' : 'music')}</span>`;
+  };
   const winner = (item, artist) => `<article class="ls-winner">
     <small>${artist ? tr('Top artist') : tr('Top song')}</small>
     <strong>${item ? h(artist ? item.name : item.title) : tr(artist ? 'No top artist yet' : 'No top song yet')}</strong>

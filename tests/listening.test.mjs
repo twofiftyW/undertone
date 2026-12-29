@@ -73,3 +73,26 @@ test('optional server falls back when slow or unavailable and returns fast match
     assert.deepEqual(await serverPreference(async () => ({url:'local'})), {url:'local'});
   } finally { delete globalThis.window; }
 });
+
+test('historical credits use matching artist IDs, not song covers or other collaborators', async () => {
+  const { statsCredit } = await import('../web/stats-portraits.js');
+  const id = 'mono:artist:152942198986379264';
+  const get = () => ({ artists: [{ id, name: 'Anne' }, { name: 'Lee' }] });
+  const old = { id: 'monochrome:1', primary: 'ANNE', artwork: 'https://example.org/song.jpg' };
+  assert.deepEqual(statsCredit(old, get), { artistId: id, portrait: '', catalogArtist: true });
+  assert.equal(statsCredit({ ...old, primary: 'Lee' }, get).artistId, '');
+  assert.equal(statsCredit({ ...old, artistId: id }, () => null).artistId, id);
+  assert.equal(statsCredit({ id: 'local:1', artist: 'Private' }, () => null).catalogArtist, false);
+});
+
+test('new desktop rows preserve the primary ID for later weeks even after library removal', () => {
+  const storage = new Storage(), stats = desktopListening(storage);
+  const track = { id:'monochrome:1', queueKey:'slot1', artists:[{ name:'Ann', id:'mono:artist:152942198986379264' }] };
+  const now = new Date(2026,11,30,12).getTime();
+  stats.sample('one',track,0,true,now,0);
+  stats.sample('one',track,2,false,now+2000,2000);
+  const dates = weeks(new Date(now));
+  const summary = summarize(readStats(storage,'one',dates),dates[0]);
+  assert.equal(summary.artists[0].artistId, track.artists[0].id);
+  assert.equal(summary.artists[0].ms, 2000);
+});

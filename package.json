@@ -1,6 +1,6 @@
 {
   "name": "undertone",
-  "version": "0.2.0-beta",
+  "version": "0.2.1-beta",
   "private": true,
   "type": "module",
   "description": "A private music player for Linux, Windows, and Android.",

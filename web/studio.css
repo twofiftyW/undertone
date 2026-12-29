@@ -115,6 +115,16 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
   touch-action:none;
 }
 .eq-band input[type=range]::-webkit-slider-thumb { opacity:1; width:20px; height:20px; border:3px solid var(--ice); background:white; box-shadow:0 1px 8px #0009 }
+.eq-personal { margin-top:14px; padding-top:8px; border-top:1px solid var(--border); font-size:calc(13px * var(--ui-scale,1)) }
+.eq-personal .eq-head { justify-content:space-between; min-height:42px }
+.eq-save { color:var(--accent); font-weight:600; padding:10px 0 }
+.eq-editor { margin-bottom:12px }
+.eq-editor .dialog-buttons { margin-top:8px; flex-wrap:wrap }
+.eq-editor button:disabled { opacity:.5 }
+.eq-chip { display:flex; max-width:100%; border-radius:12px; background:#ffffff10 }
+.eq-chip button[data-saved] { background:transparent; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-height:40px }
+.eq-chip button[data-remove] { color:var(--secondary); background:transparent; min-width:40px; font-size:18px; padding:6px }
+.eq-chip button.confirm { color:#ffb4a9; font-size:inherit }
 .eq-presets { display:flex; flex-wrap:wrap; gap:7px }
 .eq-presets button { padding:9px 13px; font-size:calc(13px * var(--ui-scale,1)); font-weight:600; border-radius:12px; background:#ffffff10 }
 .eq-presets button[aria-pressed=true] { background:var(--iris); color:var(--ice); box-shadow:inset 0 0 0 1px var(--ice) }

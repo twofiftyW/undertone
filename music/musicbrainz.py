@@ -11,7 +11,7 @@ import requests
 import monochrome
 
 URL = 'https://musicbrainz.org/ws/2/recording/'
-AGENT = 'Undertone/0.2.0-beta ( https://github.com/twofiftyW/undertone )'
+AGENT = 'Undertone/0.2.1-beta ( https://github.com/twofiftyW/undertone )'
 
 
 def query(seed):

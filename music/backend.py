@@ -42,6 +42,8 @@ def cached(kind, args, fetch, ttl=3600, force=False):
                     return json.loads(candidate.read_text(encoding='utf-8'))
             except (OSError, ValueError):
                 pass
+    if fetch is None:
+        return None
     result = fetch()
     if isinstance(result, dict) and (result.get('error') or result.get('incomplete')):
         return result
@@ -183,6 +185,24 @@ def dispatch(operation, args):
                 return dict(result, tracks=private.result() + result['tracks'])
             except (ValueError, KeyError, TypeError, AttributeError):
                 return dict(result, notice='Navidrome unavailable. Showing catalog results.')
+    if operation == 'artist' and args.get('portraitOnly'):
+        if ident:
+            artist_id = monochrome.identifier(ident, 'artist')
+            profile = None if force else cached('mono-artist-v2', ident, None, 21600)
+            if profile and profile.get('artwork'):
+                return {key: profile.get(key) for key in ('id', 'name', 'artwork')}
+            return cached('artist-portrait-v1', ident,
+                          lambda: monochrome.artist_card(monochrome.request('/artists/' + artist_id)), 21600, force)
+        # A name-only server credit must not pick the first fuzzy search hit.
+        name = str(args.get('name') or '').strip()[:300]
+        if not name:
+            return None
+        def find_artist():
+            results = monochrome.request('/search', q=name)
+            artists = monochrome.unique(monochrome.artist_card(a) for a in results.get('artists', []))
+            exact = [a for a in artists if a['name'].strip().casefold() == name.casefold()]
+            return exact[0] if len(exact) == 1 else None
+        return cached('artist-portrait-name-v1', name, find_artist, 21600, force)
     if operation == "artist":
         if not ident.startswith("mono:") and args.get("name"):
             matches = dispatch("search", {"query": args["name"]})["artists"]
