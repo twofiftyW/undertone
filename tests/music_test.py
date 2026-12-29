@@ -69,7 +69,7 @@ with TemporaryDirectory() as directory, patch('backend.CACHE', Path(directory)),
     complete = match_import()
     assert not complete.get('error') and complete['candidates'] == [other] and complete['track'] is None
     assert match_import() == complete
-    assert primary.call_count == 1
+    assert primary.call_count == 2
 
 print('Spotify retries incomplete catalog lookups and caches completed matches and misses.')
 
@@ -130,4 +130,33 @@ with TemporaryDirectory() as folder, patch('backend.CACHE', Path(folder)):
         seed = {'title': 'Test title', 'artist': 'Test artist'}
         manual = dispatch('match', {'tracks': [seed]})['matches'][0]
         automatic = dispatch('match', {'tracks': [seed], 'includeCandidates': False})['matches'][0]
-        assert manual['track'] is None and manual['candidates'][0] == automatic['track'] == first
+        assert manual['track'] is None and manual['candidates'][0] == first
+        assert automatic['track'] is None and 'candidates' not in automatic
+
+# Title collisions and related songs by the same artist must stay unresolved.
+from monochrome import match_recording, choose_recording
+
+def song_for(ident, title, artists, **extra):
+    return {**normalized, 'id': ident, 'title': title, 'artist': ', '.join(artists),
+            'artists': [{'name': name} for name in artists], **extra}
+
+for seed, wrong in [
+    ({'title': 'Say No Mo', 'artist': 'VOLT VISION, Beneath My Shade'},
+     song_for('wrong', 'Say No Mo', ['Gucci Mane'])),
+    ({'title': 'BARKING AT THE COPS (feat. DJ XBOX360, GROWMANE & MASKFACE CRICK)', 'artist': 'Towa'},
+     song_for('wrong', 'warm it up', ['Sadfriendd', 'Towa', 'Lowx', 'Lord Distortion']))
+]:
+    title = seed['title'].split(' (feat.')[0]
+    names = seed['artist'].split(', ')
+    right = song_for('right', title.lower(), names)
+    assert choose_recording(seed, [wrong])['track'] is None
+    with patch('monochrome.search', side_effect=[{'tracks': [wrong]}, {'tracks': [wrong, right]}]) as search:
+        result = match_recording(seed)
+        assert result['track'] == right and result['candidates'] == [right, wrong]
+        assert [c.args[0] for c in search.call_args_list] == [title, title + ' ' + names[0]]
+    for bad in [song_for('other', title, ['Other'] + names), {**right, 'title': title + ' (live)'},
+                {**right, 'title': names[0]}, {**right, 'title': 'Another song'}]:
+        assert choose_recording(seed, [bad])['track'] is None
+    assert not choose_recording({**seed, 'isrc': 'NEW'}, [{**right, 'isrc': 'OLD'}])['track']
+    assert not choose_recording(seed, [right, {**right, 'id': 'alt', 'duration': 260}])['track']
+    assert not choose_recording({**seed, 'duration': 260}, [right])['track']

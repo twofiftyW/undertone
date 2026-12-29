@@ -1,6 +1,6 @@
 # Undertone
 
-A personal music player for Linux, Windows, and Android. **Undertone 0.1.8 Beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64.
+A personal music player for Linux, Windows, and Android. **Undertone 0.1.9 Beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64.
 
 Songs, artists, albums, and release tracks use Monochrome. Linux playback uses mpv with its own **Undertone** mixer identity, so another mpv application’s saved mute/volume settings do not silence this app. The app follows your system’s default output. Only one Undertone instance runs in a desktop session.
 
@@ -8,7 +8,7 @@ Songs, artists, albums, and release tracks use Monochrome. Linux playback uses m
 
 - **Linux:** Extract the `linux-x86_64.tar.gz` archive, then run `./install-linux.sh` from its `linux` folder. Open Undertone Beta from your app launcher. In a source checkout, `./run.sh` opens the packaged Linux build.
 - **Windows:** Extract the entire `windows-x64.zip` archive and run `Undertone.exe` inside the Undertone folder. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is required. Python and the music engine are included.
-- **Android:** Install Undertone 0.1.8 Beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
+- **Android:** Install Undertone 0.1.9 Beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
 
 Large collections keep their full scroll range on all three platforms. The app renders the visible tracks and nearby rows as you scroll.
 
@@ -72,11 +72,15 @@ On Android, confirming a Spotify import starts background matching. You can leav
 
 On Windows and Linux, Spotify matching continues after you minimize or close the window. Reopen Undertone to apply the saved results. The progress button below the search bar opens the import controls, where you can pause or resume. Desktop notifications report completion or a connection interruption when your system allows them.
 
-Imports try for a close match first. When that search yields alternatives, Undertone automatically picks the first one in the ranked list. To fix a match, open the song’s menu and select **Change recording**. Import and download jobs continue in the background on desktop and Android. Download jobs fetch several songs at a time and show progress in Downloads.
+Imports search by title first, then narrow the search with the lead artist. An uncertain suggestion stays unmatched. Select **Choose recording** on the row or open a song’s menu → **Change recording** to search and pick the right version. Manual choices for imports sync with your account and are remembered even if you remove and later reimport the song. Older matches are not silently replaced.
+
+Import and download jobs continue in the background on desktop and Android. Download jobs fetch several songs at a time and show progress in Downloads.
 
 Public Spotify playlist links are a best-effort alternative. Spotify may expose only a preview or no track list at all. The dialog labels preview imports; use an export for a complete playlist. Liked Songs and private collections require an export file. This import flow does not require configuring a Spotify developer app, and it does not copy Spotify’s encrypted audio files.
 
 ## Listening and your library
+
+Open **Your library → Listening stats** to see minutes listened, top song and artist, daily totals and the top five for each week. Choose an earlier week to open it. Weeks run Monday to Sunday; each completed week is kept for one calendar month after it ends. Stats start with playback on this version and are stored per account on this device.
 
 Search previews matching library tracks while you type. Monochrome and the optional Navidrome server return results independently. Saved songs from retired sources keep their positions in playlists and Liked Songs. Select one to look for a playable recording.
 
@@ -164,6 +168,6 @@ To build the Android release, run `python3 scripts/android_setup.py` once. Set `
 
 ## Build Windows
 
-On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.1.8-beta-windows-x64.zip`.
+On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.1.9-beta-windows-x64.zip`.
 
 The expected Android signing certificate SHA-256 is `ea5712d23e62568ceb43333a670275ed50777187fc7c52ce89ad4b8a516b2dfb`. The build helper also reads the original keystore from `.private/android-signing.p12` and the password from `.private/android-signing-password`. Git ignores the `.private` directory. Restrict access to it to the Windows account or Unix user that signs the release. User libraries and downloaded music are stored separately from the app.

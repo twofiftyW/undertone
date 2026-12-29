@@ -664,6 +664,7 @@ export const russian = {
   "Devices": "Устройства",
   "Updates": "Обновления",
   "About": "О приложении",
+  "Current recording": "Текущая запись",
   "Change recording": "Заменить запись",
   "Search recordings": "Поиск записей",
   "Finding recording": "Поиск записи",

@@ -17,7 +17,7 @@ import { WindowsCatalogPlayer } from './windows-catalog-player.js';
 import { createLyricsLoader, createLyricsSession, lyricLead } from './lyrics.js';
 import { showLyricsTrack } from './lyrics-layout.js';
 import { createLyricsView } from './lyrics-view.js';
-import { supportedRecording, canDownload, resolveCatalogAudio, appendSpotifyPreview, prepareSpotifyCollections, appendSpotifyToPlaylist, replaceLibraryTracks, mergePCLibrary, savedTrackMetadata, isDuplicateImport } from "./library.js";
+import { importSources, supportedRecording, canDownload, resolveCatalogAudio, appendSpotifyPreview, prepareSpotifyCollections, appendSpotifyToPlaylist, replaceLibraryTracks, mergePCLibrary, savedTrackMetadata, isDuplicateImport } from "./library.js";
 import { coverCollage } from './covers.js';
 import { deviceLink } from './link.js';
 import { TrackWindows } from './track-window.js';
@@ -235,7 +235,7 @@ function saveLibrary({ cloud = true } = {}) {
     toast(tr("Your library could not be opened. Restart the app before saving changes."));
     return Promise.reject(new Error(tr("Storage unavailable")));
   }
-  const keep = new Set([...library.liked, ...library.imports, ...library.recent, ...library.playlists.flatMap((p) => p.trackIds), ...Object.keys(library.downloads || {})]);
+  const keep = new Set([...Object.values(library.recordingChoices || {}), ...library.liked, ...library.imports, ...library.recent, ...library.playlists.flatMap((p) => p.trackIds), ...Object.keys(library.downloads || {})]);
   for (const [id, track] of Object.entries(library.tracks)) {
     if (!keep.has(id) && !(track.source === 'local' && track.fileId)) delete library.tracks[id];
   }
@@ -308,7 +308,7 @@ function trackRows(list, albumId = "", playlistPositions = null, trackPositions 
     return `
     <div class="track-row ${track.source === "unmatched" ? "unmatched-row" : ""} ${current?.id === track.id ? "current" : ""}" data-track-id="${h(track.id)}" data-track-position="${position}"${windowed ? ` role="listitem" aria-posinset="${index + 1}" aria-setsize="${list.length}"` : ""}${playlistPositions ? ` data-playlist-index="${playlistPositions[index]}"` : ""}>
       <button class="track-number" data-action="play" data-id="${h(track.id)}" data-album-id="${h(albumId)}" aria-label="${h(tr("Play {title}", { title: track.title }))}"><span>${position + 1}</span>${icon("play")}</button>
-      <div class="row-song"><button class="thumb art-placeholder" data-action="play" data-id="${h(track.id)}" data-album-id="${h(albumId)}" aria-label="${h(tr("Play {title}", { title: track.title }))}">${art(track)}</button><div class="song-meta"><button class="song-title" data-action="play" data-id="${h(track.id)}" data-album-id="${h(albumId)}">${h(track.title)}</button><div class="row-artists">${track.source === "unmatched" ? `<span class="unmatched-badge">${h(tr("Finding recording"))}</span>` : ""}${canDownload(track) && library.downloads[track.id]?.nativePath ? `<span class="downloaded-badge">${h(tr("Offline"))}</span>` : ""}${track.explicit ? `<span class="explicit-badge" aria-label="${h(tr("Explicit"))}">E</span>` : ""}${artistLinks(track)}</div></div></div>
+      <div class="row-song"><button class="thumb art-placeholder" data-action="play" data-id="${h(track.id)}" data-album-id="${h(albumId)}" aria-label="${h(tr("Play {title}", { title: track.title }))}">${art(track)}</button><div class="song-meta"><button class="song-title" data-action="play" data-id="${h(track.id)}" data-album-id="${h(albumId)}">${h(track.title)}</button><div class="row-artists">${track.source === "unmatched" ? `<button class="unmatched-badge" data-action="change-recording" data-id="${h(track.id)}">${h(tr("Choose recording"))}</button>` : ""}${canDownload(track) && library.downloads[track.id]?.nativePath ? `<span class="downloaded-badge">${h(tr("Offline"))}</span>` : ""}${track.explicit ? `<span class="explicit-badge" aria-label="${h(tr("Explicit"))}">E</span>` : ""}${artistLinks(track)}</div></div></div>
       <span class="row-source">${track.album?.id ? `<button class="album-link" data-action="open-album" data-id="${h(track.album.id)}">${h(track.album.title)}</button>` : track.source === "local" ? tr(track.fileId ? "Your files · Offline" : "Local file · Import to play") : track.source === "monochrome" ? "Monochrome" : track.source === "navidrome" ? "Navidrome" : tr("Choose recording")}</span>
       <span class="row-duration" data-duration-for="${h(track.id)}">${track.duration ? formatTime(track.duration) : "—"}</span><span class="row-actions"><button class="icon-btn add-queue-button" data-action="queue-add-track" data-id="${h(track.id)}" aria-label="${h(tr('Add {title} to queue', { title: track.title }))}" title="${h(tr("Add to queue"))}">${icon("plus")}</button><button class="icon-btn ${liked ? "liked" : ""}" data-action="like" data-id="${h(track.id)}" aria-label="${liked ? tr("Unlike") : tr("Like")} ${h(track.title)}" aria-pressed="${liked}">${icon("heart")}</button><button class="icon-btn" data-action="track-menu" data-id="${h(track.id)}" aria-label="${h(tr('More options for {title}', { title: track.title }))}">${icon("more")}</button></span>
     </div>`;
@@ -1324,7 +1324,7 @@ function trackMenu(id, playlistIndex) {
   const track = getTrack(id);
   if (!track) return;
   pendingTrack = id;
-  openDialog(`${dialogTop(track.title)}<p class="dialog-description">${h(track.artist)}</p><div class="dialog-menu">${library.tracks[id] && ['monochrome', 'youtube', 'navidrome'].includes(track.source) ? `<button class="menu-item" data-action="change-recording" data-id="${h(track.id)}">${icon("search")}${h(tr("Change recording"))}</button>` : ""}${canDownload(track) ? `<button class="menu-item" data-action="${library.downloads[track.id]?.nativePath ? "remove-download" : "download-track"}" data-id="${h(track.id)}">${icon("download")}${library.downloads[track.id]?.nativePath ? tr("Remove download") : tr("Download for offline listening")}</button>` : ""}<button class="menu-item" data-action="add-queue">${icon("queue")}${h(tr("Add to queue"))}</button><button class="menu-item" data-action="menu-like">${icon("heart")}${isLiked(id) ? tr("Remove from liked songs") : tr("Add to liked songs")}</button>${track.source === "monochrome" ? `<button class="menu-item" data-action="track-radio">${icon("disc")}${h(tr("Start artist mix"))}</button>${track.artists?.some(a => a.id) ? `<button class="menu-item" data-action="menu-artist">${icon("music")}${h(tr("Go to artist"))}</button>` : ""}${track.album?.id ? `<button class="menu-item" data-action="menu-album">${icon("disc")}${h(tr("Go to album"))}</button>` : ""}` : ""}<div class="menu-subtitle">${h(tr("ADD TO A PLAYLIST"))}</div>${library.playlists.map((p) => `<button class="menu-item" data-action="add-playlist-track" data-id="${h(p.id)}">${icon("music")}${h(p.name)}${p.trackIds.includes(id) ? icon("check") : ""}</button>`).join("")}<button class="menu-item" data-action="create-for-track">${icon("plus")}${h(tr("Create new playlist"))}</button>${playlist()?.trackIds[playlistIndex] === id ? `<div class="menu-subtitle">${h(tr("THIS PLAYLIST"))}</div><button class="menu-item" data-action="remove-playlist-track" data-index="${playlistIndex}">${icon("trash")}${h(tr("Remove from playlist"))}</button>` : ""}${track.source === "local" ? `<div class="menu-subtitle">${h(tr("LOCAL FILE"))}</div><button class="menu-item danger" data-action="remove-local">${icon("trash")}${h(tr("Remove imported copy"))}</button>` : ""}</div>`);
+  openDialog(`${dialogTop(track.title)}<p class="dialog-description">${h(track.artist)}</p><div class="dialog-menu">${library.tracks[id] && ['monochrome', 'youtube', 'navidrome', 'unmatched'].includes(track.source) ? `<button class="menu-item" data-action="change-recording" data-id="${h(track.id)}">${icon("search")}${h(tr("Change recording"))}</button>` : ""}${canDownload(track) ? `<button class="menu-item" data-action="${library.downloads[track.id]?.nativePath ? "remove-download" : "download-track"}" data-id="${h(track.id)}">${icon("download")}${library.downloads[track.id]?.nativePath ? tr("Remove download") : tr("Download for offline listening")}</button>` : ""}<button class="menu-item" data-action="add-queue">${icon("queue")}${h(tr("Add to queue"))}</button><button class="menu-item" data-action="menu-like">${icon("heart")}${isLiked(id) ? tr("Remove from liked songs") : tr("Add to liked songs")}</button>${track.source === "monochrome" ? `<button class="menu-item" data-action="track-radio">${icon("disc")}${h(tr("Start artist mix"))}</button>${track.artists?.some(a => a.id) ? `<button class="menu-item" data-action="menu-artist">${icon("music")}${h(tr("Go to artist"))}</button>` : ""}${track.album?.id ? `<button class="menu-item" data-action="menu-album">${icon("disc")}${h(tr("Go to album"))}</button>` : ""}` : ""}<div class="menu-subtitle">${h(tr("ADD TO A PLAYLIST"))}</div>${library.playlists.map((p) => `<button class="menu-item" data-action="add-playlist-track" data-id="${h(p.id)}">${icon("music")}${h(p.name)}${p.trackIds.includes(id) ? icon("check") : ""}</button>`).join("")}<button class="menu-item" data-action="create-for-track">${icon("plus")}${h(tr("Create new playlist"))}</button>${playlist()?.trackIds[playlistIndex] === id ? `<div class="menu-subtitle">${h(tr("THIS PLAYLIST"))}</div><button class="menu-item" data-action="remove-playlist-track" data-index="${playlistIndex}">${icon("trash")}${h(tr("Remove from playlist"))}</button>` : ""}${track.source === "local" ? `<div class="menu-subtitle">${h(tr("LOCAL FILE"))}</div><button class="menu-item danger" data-action="remove-local">${icon("trash")}${h(tr("Remove imported copy"))}</button>` : ""}</div>`);
 }
 
 async function addTrackToPlaylist(playlistId, trackId) {
@@ -1341,7 +1341,7 @@ async function addTrackToPlaylist(playlistId, trackId) {
 }
 
 function about() {
-  const version = updates?.version || "0.1.8 Beta";
+  const version = updates?.version || "0.1.9 Beta";
   openDialog(`${settingsHeader('about')}<div class="about-brand"><img data-app-icon src="${appIconPath()}" width="44" height="44" alt=""><h2>undertone.</h2></div><div class="about-list"><div><strong>${h(tr("Music, with less noise."))}</strong>${h(tr("No app account, ads, or subscription."))}</div><div><strong>${h(tr("Search Monochrome."))}</strong>${h(tr("Songs, artists, albums, and release tracks come from its public Tracks catalog."))}</div><div><strong>${h(tr("Artist mixes."))}</strong>${h(tr("Your listening and likes choose an artist, then mix more of their catalog. This source doesn’t currently provide similar-artist recommendations."))}</div><div><strong>${h(tr("Sound that follows your computer."))}</strong>${h(tr("Undertone has its own volume channel and uses your system’s default output."))}</div><div><strong>${h(tr("Listen offline."))}</strong>${h(tr("Download songs, albums, or playlists. Saved audio is used before an internet stream."))}</div><div><strong>${h(tr("Bring your Spotify library."))}</strong>${h(tr("Import playlists and Liked Songs from account-data JSON/ZIP files or playlist CSVs. Unmatched songs stay visible for review."))}</div><div><strong>${h(tr("Your collection stays yours."))}</strong>${h(tr("Imported files, downloads, and your library stay on this device. Connect your phone and PC to copy them over Wi-Fi."))}</div><div><strong>${h(tr("A few shortcuts."))}</strong>${h(tr("Space to play or pause. / to search. M to mute."))}</div></div><p class="about-version">Undertone ${h(version)} · ${platform === "ios" ? "iOS" : nativeAudio ? "Android" : platform === "windows" ? "Windows" : "Linux"}</p>`, 'settings-about');
 }
 
@@ -1770,7 +1770,7 @@ function spotifyImportDialog() {
       ${state.phase === 'matching' ? `<button class="secondary-btn" data-action="spotify-pause">${h(tr("Pause matching"))}</button>` : unmatched.length && !resume ? `<button class="secondary-btn" data-action="spotify-retry">${h(tr("Match remaining recordings ({count})", { count: unmatched.length }))}</button>` : ''}
       ${state.phase === 'done' ? `<button class="secondary-btn" data-action="open-imported-library">${h(tr(target ? "Open playlist" : "Open your library"))}</button>` : ''}
     </div>
-    ${unmatched.length && state.phase !== 'matching' ? `<div class="import-errors"><h3>${h(tr('Recordings to review ({count})', { count: unmatched.length }))}</h3><p>${h(tr("These entries are preserved in their playlists and Liked Songs."))}</p>${unmatched.slice(0, 12).map(track => `<button class="unmatched-import" disabled><strong>${h(track.title)}</strong><span>${h(track.artist)}</span></button>`).join('')}</div>` : ''}`, 'spotify');
+    ${unmatched.length && state.phase !== 'matching' ? `<div class="import-errors"><h3>${h(tr('Recordings to review ({count})', { count: unmatched.length }))}</h3><p>${h(tr("These entries are preserved in their playlists and Liked Songs."))}</p>${unmatched.slice(0, 12).map(track => `<button class="unmatched-import" data-action="change-recording" data-id="${h(track.id)}"><strong>${h(track.title)}</strong><span>${h(track.artist)}</span></button>`).join('')}</div>` : ''}`, 'spotify');
 }
 
 async function readSpotifyFiles(files) {
@@ -2083,10 +2083,13 @@ async function playableRecording(track) {
 
 async function changeRecording(id, query = '') {
   const track = library.tracks[id];
-  if (!track || track.source === 'unmatched') return;
+  if (!track) return;
   const seed = track.importRecord || { title: track.title, artist: track.artist, album: track.album?.title, duration: track.duration };
-  const header = `${dialogTop(tr("Change recording"))}<p class="dialog-description">${h(seed.title)} · ${h(seed.artist)}</p>
-    <form id="recording-search" data-id="${h(id)}"><input class="dialog-input" name="query" aria-label="${h(tr("Search recordings"))}" value="${h(query)}" maxlength="300" required><button class="secondary-btn">${h(tr("Search"))}</button></form>`;
+  const different = track.title !== seed.title || track.artist !== seed.artist;
+  const header = `${dialogTop(tr(track.source === 'unmatched' ? "Choose recording" : "Change recording"))}
+    <p class="dialog-description">${h(seed.title)} · ${h(seed.artist)}</p>
+    ${different ? `<p class="dialog-description">${h(tr("Current recording"))}: ${h(track.title)} · ${h(track.artist)}</p>` : ''}
+    <form id="recording-search" data-id="${h(id)}"><input class="dialog-input" name="query" aria-label="${h(tr("Search recordings"))}" value="${h(query || seed.title)}" maxlength="300" required><button class="secondary-btn">${h(tr("Search"))}</button></form>`;
   openDialog(`${header}<p class="dialog-description">${h(tr("Finding candidates…"))}</p>`, 'recording-correction');
   const form = dialog.querySelector('#recording-search');
   try {
@@ -2174,6 +2177,8 @@ const account = accountSettings({
     queueIndex = -1;
     navigationHistory = [];
     spotifyState = null;
+    resolvedSpotifyTracks.clear();
+    recordingLookups.clear();
     query = '';
     $('#search').value = '';
     playlistSearchQueries.clear();
@@ -2279,12 +2284,18 @@ const actions = {
   "pick-recording": async button => {
     const track = getTrack(button.dataset.id);
     if (!track) return;
+    const oldId = button.dataset.oldId;
     const apply = async () => {
-      useSpotifyRecordings([[button.dataset.oldId, track]], { correction: true });
+      // An import job may finish while the picker is open.
+      const id = library.tracks[oldId] ? oldId : resolvedSpotifyTracks.get(oldId) ||
+        Object.values(library.tracks).find(item => importSources(item).includes(oldId))?.id;
+      if (!id || !useSpotifyRecordings([[id, track]], { correction: true }).size) return false;
       await saveLibrary();
+      return true;
     };
-    if (spotifyJob) await spotifyJob.withLibrary(apply); else await apply();
-    closeDialog(); render(); toast(tr("Recording updated."));
+    const updated = await (spotifyJob ? spotifyJob.withLibrary(apply) : apply());
+    closeDialog(); render();
+    if (updated) toast(tr("Recording updated."));
   },
   "open-imported-library": () => { closeDialog(); navigate(spotifyState?.targetPlaylistId ? 'playlist:' + spotifyState.targetPlaylistId : "library"); },
   "restore-output": async () => { await audio.restoreOutput(); $("#volume").value = Math.round(audio.volume * 100); library.volume = audio.volume; await saveLibrary(); updateVolume(); showAudioOutput(); },
