@@ -247,7 +247,11 @@ class PlaybackService : Service() {
 
     private fun validSource(value: String): Boolean {
         val uri = Uri.parse(value)
-        if (uri.scheme == "https") return uri.host == "apiv2.monochrome.st"
+        if (uri.scheme == "https") {
+            val host = uri.host ?: return false
+            return uri.userInfo == null && uri.port == -1 && (host == "apiv2.monochrome.st" ||
+                host == "googlevideo.com" || host.endsWith(".googlevideo.com"))
+        }
         if (uri.scheme != null) return false
         val file = File(value)
         return listOf("audio", "downloads").any { file.canonicalPath.startsWith(File(filesDir, it).canonicalPath + File.separator) } && file.isFile

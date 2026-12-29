@@ -73,3 +73,18 @@ test('a second choice replaces the first for imports without URIs even after an 
     assert.deepEqual(merged.playlists[0].trackIds, [right.id, right.id]);
   }
 });
+
+test('YouTube corrections sync by video ID without media URLs and restore retired entries', async () => {
+  const desktop = await device(), phone = emptyLibrary();
+  const track = { ...right, id: 'youtube:abcd-E_0123', remoteId: 'abcd-E_0123', source: 'youtube', url: 'temporary' };
+  pick(desktop, seed.uri, track);
+  applyAccountSnapshot(phone, sync(desktop));
+  assert.equal(phone.recordingChoices[seed.uri], track.id);
+  assert.equal(phone.tracks[track.id].source, 'youtube');
+  assert.equal(phone.tracks[track.id].remoteId, track.remoteId);
+  assert.equal(phone.tracks[track.id].url, undefined);
+  assert.equal(phone.tracks[track.id].nativePath, undefined);
+  assert.deepEqual([...(await prepareSpotifyCollections(phone, [{ kind: 'liked', tracks: [seed] }])).liked], [track.id]);
+  phone.tracks[track.id] = { ...phone.tracks[track.id], source: 'unmatched', remoteId: undefined };
+  assert.equal(sync(phone).tracks[track.id].remoteId, track.remoteId);
+});

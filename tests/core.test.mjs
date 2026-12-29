@@ -253,13 +253,18 @@ test('file drags use the browser format in both interface languages', () => {
   } finally { setLanguage(before); }
 });
 
-test('retired songs only play from a previous download', async () => {
+test('YouTube plays previous downloads before contacting the provider', async () => {
   const song = { source: 'youtube', remoteId: 'ao4RCon11eY' };
-  const lookup = () => assert.fail('Retired catalog accessed');
+  const lookup = () => assert.fail('Offline playback tried the internet');
   const native = { invoke: async () => ({ nativePath: 'old.m4a' }) };
   assert.equal((await resolveCatalogAudio(song, native, lookup)).url, 'old.m4a');
-  await assert.rejects(resolveCatalogAudio(song, null, lookup), /another recording/);
-  assert.equal(canDownload(song), false);
+  assert.equal(await resolveCatalogAudio(song, null, lookup, false, true), null);
+  assert.equal(await resolveCatalogAudio(song, null, (op, args) => {
+    assert.equal(op, 'resolve');
+    assert.equal(args.source, 'youtube');
+    return args.id;
+  }), song.remoteId);
+  assert.equal(canDownload(song), true);
 });
 
 test("discography category filters and sorting leave the source collection intact", () => {
@@ -544,8 +549,8 @@ test('downloaded songs resolve from the device without resolving an internet str
   assert.equal(resolved.offline, true);
   assert.equal(canDownload(track), true);
   assert.equal(canDownload({ ...track, source: 'unmatched' }), false);
-  assert.equal(canDownload({ source: 'youtube', kind: 'song', remoteId: 'ao4RCon11eY' }), false);
-  assert.equal(canDownload({ source: 'youtube', kind: 'video', remoteId: 'ao4RCon11eY' }), false);
+  assert.equal(canDownload({ source: 'youtube', kind: 'song', remoteId: '../invalid' }), false);
+  assert.equal(canDownload({ source: 'youtube', kind: 'video', remoteId: 'ao4RCon11eY' }), true);
 });
 
 test('a Monochrome cache miss resolves through the playback session, with offline-only playback and other sources preserved', async () => {

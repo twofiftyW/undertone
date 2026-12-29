@@ -45,7 +45,9 @@ Monochrome can ask you to complete its playback check before streaming or downlo
 
 New downloads fill in missing title, artist, album and available JPEG or PNG cover art without re-encoding audio. Existing tags take priority. FLAC, M4A, MP3, WAV, Ogg Vorbis and Opus support tagging. WebM passes through unchanged.
 
-Downloads support Monochrome and connected Navidrome recordings. Imported audio files and previous downloads stay local.
+Downloads support Monochrome, connected Navidrome recordings and YouTube audio. Imported audio files and previous downloads stay local.
+
+**YouTube:** Enter a search, then select **YouTube** to see matching videos as audio tracks. You can also switch to **YouTube** in **Choose recording** or **Change recording**. Only this tab sends searches to YouTube; automatic matching does not use it. Manual choices sync by video ID, not temporary stream URLs. From a result’s **⋯** menu, select **Download for offline listening** for audio you own or have permission to save. Sign-in-only or region-restricted videos may not play. Linux uses Deno from your PATH when needed for YouTube playback.
 
 ## Import music
 

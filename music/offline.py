@@ -88,9 +88,7 @@ def download(ident, source='monochrome', metadata=None):
         return navidrome.audio(config, ident, save=True, metadata=metadata)
     if source == 'monochrome':
         ident = monochrome.identifier(ident, 'track')
-        filename = ident + '.flac'
-        url = monochrome.stream_url(ident)
-    else:
+    elif source != 'youtube' or not re.fullmatch(r'[A-Za-z0-9_-]{11}', ident):
         raise ValueError('Choose a supported song to download.')
     directory = os.environ.get('UNDERTONE_DOWNLOAD_DIR')
     if not directory:
@@ -99,6 +97,14 @@ def download(ident, source='monochrome', metadata=None):
     root.mkdir(parents=True, exist_ok=True)
     if entry := find_download(root, ident, source):
         return entry
+    if source == 'youtube':
+        import youtube_audio
+        recording = youtube_audio.resolve(ident)
+        url = recording['url']
+        filename = 'youtube-' + ident + '.' + recording['format']
+    else:
+        filename = ident + '.flac'
+        url = monochrome.stream_url(ident)
     destination = root / filename
     partial = root / (ident + f'.{uuid.uuid4().hex}.part')
     written = 0
@@ -117,7 +123,7 @@ def download(ident, source='monochrome', metadata=None):
                     headers['If-Range'] = validator
                 start = written
                 try:
-                    with session.get(url, headers=headers, stream=True, timeout=(6, 30)) as response:
+                    with session.get(url, headers=headers, stream=True, timeout=(6, 30), allow_redirects=source != 'youtube') as response:
                         if source == 'monochrome' and response.status_code == 401:
                             raise ValueError('Monochrome verification expired. Retry downloads to verify again.')
                         if response.status_code in {401, 403, 429}:

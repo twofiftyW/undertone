@@ -44,11 +44,12 @@ def package(runtime, vendor):
         music = folder / "music"
         music.mkdir(parents=True)
         shutil.copy2(release, folder / "Undertone.exe")
-        for name in ("backend.py", "monochrome.py", "musicbrainz.py", "navidrome.py", "lyrics.py", "offline.py", "audio_tags.py", "spotify_import.py", "spotify_api.py", "yandex_import.py", "spotify_job.py",
+        for name in ("backend.py", "monochrome.py", "musicbrainz.py", "youtube_audio.py", "navidrome.py", "lyrics.py", "offline.py", "audio_tags.py", "spotify_import.py", "spotify_api.py", "yandex_import.py", "spotify_job.py",
                      "desktop_spotify.py", "desktop_import_notification.py", "device_sync.py", "updates.py"):
             shutil.copy2(ROOT / "music" / name, music / name)
         shutil.copytree(runtime, music / "python")
-        shutil.copytree(vendor, music / "vendor", ignore=shutil.ignore_patterns("__pycache__", "bin", "yt_dlp*", "deno*"))
+        shutil.copytree(vendor, music / "vendor", ignore=shutil.ignore_patterns("__pycache__", "bin", "deno*"))
+        shutil.copy2(vendor / "bin/deno.exe", music / "python/deno.exe")
         (folder / "Start here.txt").write_text("Extract the entire Undertone folder. Open Undertone.exe.\n"
             "Undertone Beta requires 64-bit Windows 10 or newer and the Microsoft Edge WebView2 Runtime.\n"
             "Get WebView2 at https://developer.microsoft.com/microsoft-edge/webview2/ if Windows asks.\n",

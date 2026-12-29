@@ -245,7 +245,9 @@ fn validate_source(value: &str, audio_directory: &Path) -> Result<(), String> {
     if let Ok(url) = tauri::Url::parse(value) {
         let host = url.host_str().unwrap_or("");
         if url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
-            && (host == "apiv2.monochrome.st" || host == "tracks.monochrome.st") {
+            && url.port().is_none()
+            && (host == "apiv2.monochrome.st" || host == "tracks.monochrome.st"
+                || host == "googlevideo.com" || host.ends_with(".googlevideo.com")) {
             return Ok(());
         }
     }
@@ -310,6 +312,9 @@ mod tests {
         assert!(validate_source(file.to_str().unwrap(), directory.path()).is_ok());
         assert!(validate_source("/etc/passwd", directory.path()).is_err());
         assert!(validate_source("https://example.org/audio.mp3", directory.path()).is_err());
+        assert!(validate_source("https://r1.googlevideo.com/videoplayback", directory.path()).is_ok());
+        assert!(validate_source("https://notgooglevideo.com/videoplayback", directory.path()).is_err());
+        assert!(validate_source("https://r1.googlevideo.com.invalid/", directory.path()).is_err());
         assert!(validate_source("https://tracks.monochrome.st/track/159277913216937984", directory.path()).is_ok());
         let mut player = Player::default();
         player.handle("load", &json!({"url": file, "token": 1, "volume": 0.0})).unwrap();

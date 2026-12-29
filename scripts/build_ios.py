@@ -58,7 +58,7 @@ def build(sdk, xcframework, version):
 
     # Requests and the catalog dependencies must be platform-independent in this bundle.
     run(sys.executable, "-m", "pip", "install", "--only-binary=:all:", "--platform", "any",
-        "--target", str(engine), "--no-compile", "-r", str(ROOT / "music/requirements.txt"), "yt-dlp==2026.10.26")
+        "--target", str(engine), "--no-compile", "-r", str(ROOT / "music/requirements.txt"))
     run("xcrun", "--sdk", sdk, "clang", "-target", target, "-fobjc-arc", "-O2",
         "-I", str(slice_path / "include/python3.14"), "-F", str(slice_path),
         "-framework", "Python", "-framework", "UIKit", "-framework", "CoreGraphics", "-framework", "WebKit", "-framework", "AVFoundation",

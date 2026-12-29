@@ -16,6 +16,10 @@ export function savedTrackMetadata(track, previous) {
 
 // Preserve library references to retired catalogs without keeping their media URLs.
 export function supportedRecording(track) {
+  // Older builds kept the YouTube ID but converted non-downloaded tracks to placeholders.
+  if (track?.source === 'unmatched' && /^youtube:[A-Za-z0-9_-]{11}$/.test(track.id)) {
+    return { ...track, source: 'youtube', kind: 'song', remoteId: track.id.slice(8) };
+  }
   if (!track?.source || ['local', 'youtube', 'monochrome', 'navidrome', 'unmatched'].includes(track.source)) return track;
   const { id, title, artist, duration, isrc, spotifyUris, spotifyImportIds } = track;
   const album = track.album?.title || '';
@@ -25,20 +29,18 @@ export function supportedRecording(track) {
 }
 
 export function canDownload(track) {
-  return track?.source === 'navidrome' && /^[A-Za-z0-9_-]{1,96}$/.test(track.remoteId || '') ||
+  return track?.source === 'youtube' && /^[A-Za-z0-9_-]{11}$/.test(track.remoteId || '') ||
+    track?.source === 'navidrome' && /^[A-Za-z0-9_-]{1,96}$/.test(track.remoteId || '') ||
     track?.source === 'monochrome' && /^\d{17,20}$/.test(String(track.remoteId));
 }
 
 // Check the device before resolving a network stream, including after a restart.
 export async function resolveCatalogAudio(track, native, request, force = false, offlineOnly = false) {
-  if (canDownload(track) || track.source === 'youtube') {
-    if (native) {
-      const file = await native.invoke('offline_file', { id: track.remoteId, source: track.source });
-      if (file) return { ...file, url: file.nativePath, offline: true };
-    }
+  if (native && canDownload(track)) {
+    const file = await native.invoke('offline_file', { id: track.remoteId, source: track.source });
+    if (file) return { ...file, url: file.nativePath, offline: true };
   }
   if (offlineOnly) return null;
-  if (track.source === 'youtube') throw new Error('Choose another recording.');
   return request('resolve', { id: track.remoteId, source: track.source, track, force });
 }
 

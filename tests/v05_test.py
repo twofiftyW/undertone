@@ -28,7 +28,6 @@ with tempfile.TemporaryDirectory() as folder, patch.object(backend, 'CACHE', Pat
         assert backend.dispatch('search', {'query': 'DVRST Close Eyes', 'force': True})['tracks'][0]['source'] == 'monochrome'
     with patch.object(monochrome, 'search', return_value={'tracks': [mono], 'artists': [], 'albums': []}):
         assert backend.dispatch('search', {'query': 'DVRST Close Eyes', 'force': True})['tracks'] == [mono]
-    assert not hasattr(backend, 'youtube_search')
 print('Monochrome search, unmatched tracks and recording versions passed.')
 
 with tempfile.TemporaryDirectory() as folder:

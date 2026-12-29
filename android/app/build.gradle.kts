@@ -32,6 +32,7 @@ chaquopy {
         pip {
             install("requests==2.34.2")
             install("mutagen==1.48.1")
+            install("yt-dlp==2026.12.12")
         }
     }
     sourceSets.getByName("main") {

@@ -19,7 +19,7 @@ const fields = (record, keys) => Object.fromEntries(keys
 function trackMetadata(track) {
   if (!validId(track?.id) || typeof track.title !== 'string' || typeof track.artist !== 'string') return null;
   if (typeof track.source !== 'string' || !track.source) return null;
-  track = supportedRecording(track.source === 'youtube' ? { ...track, source: 'retired' } : track);
+  track = supportedRecording(track);
   return {
     ...fields(track, TRACK_FIELDS),
     ...(track.source === 'monochrome' && typeof track.recordingId === 'string' && /^[0-9]{17,20}$/.test(track.recordingId)
@@ -53,7 +53,7 @@ export function accountSnapshot(library = {}) {
     const id = library.recordingChoices[source];
     if (!validId(source) || !validId(id)) continue;
     const track = library.tracks?.[id];
-    if (!['monochrome', 'navidrome'].includes(track?.source) || track.id !== id ||
+    if (!['monochrome', 'navidrome', 'youtube'].includes(track?.source) || track.id !== id ||
         typeof track.title !== 'string' || typeof track.artist !== 'string') continue;
     recordingChoices[source] = id;
     referenced.add(id);
@@ -199,7 +199,6 @@ export function applyAccountSnapshot(library, snapshot) {
   const played = new Map(library.playlists.map(p => [p.id, p.lastPlayedAt]));
   for (const [id, track] of Object.entries(snapshot.tracks)) {
     const local = library.tracks[id];
-    if (local?.source === 'youtube' && library.downloads?.[id]?.nativePath && track.source === 'unmatched') continue;
     library.tracks[id] = { ...supportedRecording(track),
       ...(local?.nativePath ? { nativePath: local.nativePath } : {}),
       ...(local?.fileId ? { fileId: local.fileId } : {}) };

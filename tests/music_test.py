@@ -27,7 +27,7 @@ assert identifier('mono:artist:152942198986379264', 'artist') == '15294219898637
 assert artist_card({'artistId': '152942198986379264', 'displayName': 'DVRST'})['id'] == person['id']
 assert len(unique([normalized, normalized, None])) == 1
 assert dispatch('search', {'query': ''}) == {'tracks': [], 'artists': [], 'albums': []}
-for operation, args in [('resolve', {'id': '--exec'}), ('artist', {'id': '../../etc/passwd'}), ('album', {'id': 'UCnotanalbum'}), ('videos', {}), ('fallback', {}), ('resolve', {'source':'youtube','id':'abcdefghijk'}), ('not-an-operation', {})]:
+for operation, args in [('resolve', {'id': '--exec'}), ('artist', {'id': '../../etc/passwd'}), ('album', {'id': 'UCnotanalbum'}), ('videos', {}), ('fallback', {}), ('resolve', {'source':'youtube','id':'../invalid'}), ('not-an-operation', {})]:
     try:
         dispatch(operation, args)
         raise AssertionError('Invalid request was accepted')

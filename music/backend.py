@@ -1,4 +1,4 @@
-"""Shared catalog for Monochrome and Navidrome."""
+"""Shared catalog for Monochrome, Navidrome and opt-in YouTube search."""
 from __future__ import annotations
 import concurrent.futures
 import hashlib
@@ -154,6 +154,9 @@ def dispatch(operation, args):
     if operation == "search":
         if not query:
             return {"tracks": [], "artists": [], "albums": []}
+        if args.get('source') == 'youtube':
+            import youtube_audio
+            return cached('youtube-audio-v1', query, lambda: youtube_audio.search(query), 1800, force)
         def lookup():
             try:
                 result = monochrome.search(query)
@@ -196,6 +199,9 @@ def dispatch(operation, args):
             raise ValueError("Choose a recording to start an artist mix")
         return cached("mono-mix-v1", seed["id"], lambda: monochrome.recommendations(seed), 1800, force)
     if operation == "resolve":
+        if args.get('source') == 'youtube':
+            import youtube_audio
+            return youtube_audio.resolve(ident)
         recording = args.get("track") or {}
         if args.get("source") == "navidrome":
             import navidrome
