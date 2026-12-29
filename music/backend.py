@@ -24,10 +24,10 @@ def cached(kind, args, fetch, ttl=3600, force=False):
     key = hashlib.sha256(json.dumps([kind, args], sort_keys=True).encode()).hexdigest()
     directory = CACHE
     limit = 200
-    if kind in ('recording-match-v6', 'musicbrainz-v1'):
+    if kind in ('recording-match-v6', 'musicbrainz-v1', 'spotify-track-v1'):
         # A single supported Spotify export can contain 20,000 distinct recordings.
         # Keep their results apart from the small browse cache and prune one bucket at a time.
-        directory = CACHE / ('recordings' if kind == 'recording-match-v6' else 'musicbrainz') / key[:2]
+        directory = CACHE / ('recordings' if kind == 'recording-match-v6' else kind) / key[:2]
         limit = 100
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (key + ".json")
@@ -69,6 +69,9 @@ def dispatch(operation, args):
     query = str(args.get("query") or "").strip()[:300]
     ident = str(args.get("id") or args.get("seed") or "")
     force = bool(args.get("force"))
+    if operation == 'spotify_metadata':
+        import spotify_api
+        return spotify_api.configure(args)
     if operation == 'playback_session':
         return monochrome.playback_session(args.get('token'))
     if operation == 'navidrome':
@@ -113,7 +116,7 @@ def dispatch(operation, args):
         return yandex_import.public_playlist(str(args.get('url') or ''))
     if operation == "spotify_url":
         import spotify_import
-        return spotify_import.from_url(str(args.get("url") or ""))
+        return spotify_import.from_url(str(args.get("url") or ""), cached=cached)
     if operation == "match":
         seeds = args.get("tracks") or []
         if not isinstance(seeds, list) or len(seeds) > MATCH_BATCH:
@@ -122,7 +125,12 @@ def dispatch(operation, args):
             if not isinstance(seed, dict):
                 return {"track": None, "candidates": [], "reason": "Invalid recording metadata"}
             try:
-                return cached("recording-match-v6", seed, lambda: match_recording(seed), 43200, force)
+                import spotify_api
+                reference = spotify_api.enrich(seed, cached)
+                result = cached("recording-match-v6", reference, lambda: match_recording(reference), 43200, force)
+                if reference is not seed:
+                    return {**result, 'spotify': {'title': reference['title'], 'artist': reference['artist']}}
+                return result
             except ValueError as error:
                 return {"track": None, "candidates": [], "reason": str(error), "error": True}
         unique = {json.dumps(seed, sort_keys=True): seed for seed in seeds}

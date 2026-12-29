@@ -1804,6 +1804,51 @@ function showAudioOutput() {
   openDialog(`${header}<div class="sound-summary"><p><strong>${h(tr("System default output"))}</strong><br>${h(tr("Undertone follows your computer’s selected output."))}</p><p>${h(output)}</p><p>${h(tr("Player volume:"))} ${Math.round(audio.volume * 100)}%</p></div><button class="primary-btn" data-action="restore-output" ${!current ? 'disabled' : ''}>${h(tr("Restore Undertone sound"))}</button><p class="dialog-description">${h(tr("This restores this app’s sound without changing the system’s master volume or other apps."))}</p>`, 'audio');
 }
 
+let spotifyConnecting = false;
+
+async function spotifyMetadataDialog() {
+  openDialog(`${dialogTop('Spotify Web API')}<p class="dialog-description" id="spotify-api-status" role="status">${h(tr('Loading…'))}</p>`, 'spotify-api');
+  const status = dialog.querySelector('#spotify-api-status');
+  try {
+    const config = await musicRequest('spotify_metadata', { action: 'status' });
+    if (!status?.isConnected || !dialog.open) return;
+    status.textContent = tr(config.connected ? 'Connected on this device. Spotify track IDs are used to verify titles, artists, duration and recording codes.' : 'Optional: use Spotify track IDs to check metadata during imports and rematching. No playback or private library access.');
+    status.insertAdjacentHTML('afterend', `
+      <form id="spotify-api-form">
+        ${config.connected ? '' : `<p class="import-help">${h(tr('In the Spotify Developer Dashboard, add this redirect URI to your app, then enter its Client ID below. Never enter a client secret.'))}</p>
+          <input class="dialog-input" readonly value="${h(config.redirect)}" aria-label="Redirect URI">
+          <input class="dialog-input" required name="clientId" autocomplete="off" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9]{32}" maxlength="32" placeholder="Spotify Client ID" aria-label="Spotify Client ID">`}
+        <p class="import-help" role="status"></p>
+        <div class="dialog-buttons"><button type="button" class="secondary-btn" data-action="back-to-spotify">${h(tr('Back'))}</button>
+          <button type="submit" class="primary-btn" ${spotifyConnecting ? 'disabled' : ''}>${h(tr(config.connected ? 'Disconnect' : 'Connect Spotify'))}</button></div>
+      </form>`);
+    const form = dialog.querySelector('#spotify-api-form');
+    const note = form.querySelector('[role="status"]');
+    if (spotifyConnecting) note.textContent = tr('Finish signing in in your browser.');
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (spotifyConnecting) return;
+      spotifyConnecting = true;
+      form.querySelector('[type="submit"]').disabled = true;
+      note.textContent = tr(config.connected ? 'Loading…' : 'Finish signing in in your browser.');
+      try {
+        const result = await musicRequest('spotify_metadata', config.connected ? { action: 'disconnect' }
+          : { action: 'connect', clientId: form.elements.clientId.value.trim() });
+        if (dialog.open && dialog.dataset.kind === 'spotify-api') spotifyImportDialog();
+        toast(tr(result.connected ? 'Spotify metadata connected.' : 'Spotify metadata disconnected.'));
+      } catch (error) {
+        if (form.isConnected) note.textContent = tr(String(error.message || error));
+        else if (dialog.open && dialog.dataset.kind === 'spotify-api') spotifyMetadataDialog();
+      } finally {
+        spotifyConnecting = false;
+        form.querySelector('[type="submit"]').disabled = false;
+      }
+    };
+  } catch (error) {
+    if (status?.isConnected) status.textContent = tr(String(error.message || error));
+  }
+}
+
 function newSpotifyImport(targetPlaylistId = null, yandex = false) {
   return { targetPlaylistId, yandex, collections: [], previewCount: 0, phase: 'ready', checked: 0, total: 0, note: '', paused: false };
 }
@@ -1835,7 +1880,8 @@ function spotifyImportDialog() {
   openDialog(`${dialogTop(tr(state.yandex ? 'Import from Yandex Music' : 'Import from Spotify'))}
     <p class="dialog-description">${h(target ? tr("Add tracks to “{name}” in export order.", { name: target.name }) : tr("Bring your playlists and Liked Songs into Undertone. Songs are matched to the Undertone catalog; anything unmatched stays visible for review."))}</p>
     ${spotifyBackgroundPanel()}${resume}
-    <div class="spotify-import-tools"><button class="primary-btn" data-action="spotify-files" ${busy ? 'disabled' : ''}>${h(tr("Choose export files"))}</button>${state.yandex ? '' : `<button class="secondary-btn" data-action="spotify-help">${h(tr("Get Spotify account data"))}</button>`}</div>
+    <div class="spotify-import-tools"><button class="primary-btn" data-action="spotify-files" ${busy ? 'disabled' : ''}>${h(tr("Choose export files"))}</button>${state.yandex ? '' : `<button class="secondary-btn" data-action="spotify-help">${h(tr("Get Spotify account data"))}</button>`}
+      ${!state.yandex && (desktop || platform === 'android') ? `<button class="secondary-btn" data-action="spotify-api" ${busy ? 'disabled' : ''}>Spotify Web API</button>` : ''}</div>
     <p class="import-help">${h(tr(state.yandex ? "Use a public playlist link or choose JSON, CSV or a text list with one Artist – Title per line." : target ? "Choose a Spotify ZIP, JSON, or CSV file. Tracks from all selected collections will be added to this playlist." : "Choose a Spotify account-data ZIP, Playlist / YourLibrary JSON files, or a playlist CSV. YourLibrary imports into Liked Songs. Files are read on this computer."))}</p>
     <details class="spotify-link" ${state.yandex ? "open" : ""}><summary>${h(tr("Import a public playlist link"))}</summary><form id="spotify-link-form"><input id="spotify-url" type="text" placeholder="${state.yandex ? 'https://music.yandex.ru/playlists/…' : 'https://open.spotify.com/playlist/…'}" aria-label="${h(tr(state.yandex ? "Yandex Music playlist link" : "Spotify playlist link"))}" required><button class="secondary-btn" ${busy ? 'disabled' : ''}>${h(tr("Read link"))}</button></form><p class="import-help">${h(tr(state.yandex ? "For private playlists, use an export file." : "Spotify may expose only a preview. Use an export file for a complete playlist or Liked Songs."))}</p></details>
     ${state.note ? `<p class="import-note">${h(state.note)}</p>` : ''}
@@ -1877,7 +1923,7 @@ async function readSpotifyLink(value) {
   try {
     const data = await musicRequest(spotifyState.yandex ? 'yandex_url' : 'spotify_url', { url: value });
     appendSpotifyPreview(spotifyState, data.collections);
-    spotifyState.note = tr("Public links can contain only a preview. The listed count is what will be imported; use an export file for the complete collection.");
+    spotifyState.note = data.webApi ? tr('Playlist metadata loaded from Spotify Web API.') : tr("Public links can contain only a preview. The listed count is what will be imported; use an export file for the complete collection.");
   } catch (error) { spotifyState.note = tr(String(error.message || error)); }
   spotifyState.phase = 'ready';
   if (dialog.open && dialog.dataset.kind === 'spotify') spotifyImportDialog();
@@ -2173,10 +2219,11 @@ async function changeRecording(id, query = '') {
     const candidates = (query ? result.tracks : result.matches[0]?.candidates || []).filter(item => item.id !== id).slice(0, 10);
     registerCatalog({ tracks: candidates });
     if (!dialog.open || !form.isConnected) return;
-    const reference = result.matches?.[0]?.musicbrainz;
-    if (reference) {
-      form.insertAdjacentHTML('beforebegin', `<p class="dialog-description"><strong>MusicBrainz</strong> · ${h(reference.title)} — ${h(reference.artist)}</p>`);
+    const match = result.matches?.[0];
+    for (const [provider, reference] of [['Spotify', match?.spotify], ['MusicBrainz', match?.musicbrainz]]) {
+      if (reference) form.insertAdjacentHTML('beforebegin', `<p class="dialog-description"><strong>${provider}</strong> · ${h(reference.title)} — ${h(reference.artist)}</p>`);
     }
+    if (match?.spotify && form.elements.query.value === seed.title) form.elements.query.value = match.spotify.title;
     form.insertAdjacentHTML('afterend', `<div class="match-candidates">${candidates.length ? candidates.map(candidate =>
       `<button class="match-candidate" data-action="pick-recording" data-old-id="${h(id)}" data-id="${h(candidate.id)}"><span class="thumb art-placeholder">${art(candidate)}</span><span><strong>${h(candidate.title)}</strong><small>${h(candidate.artist)} · ${h(candidate.album?.title || '')}</small></span><span>${formatTime(candidate.duration)}</span></button>`).join('') : `<p>${h(tr("Try searching for another recording."))}</p>`}</div>`);
     dialog.lastElementChild.remove();
@@ -2355,6 +2402,8 @@ const actions = {
     input.accept = spotifyState.yandex ? '.json,.csv,.txt' : '.json,.csv,.zip';
     input.click();
   },
+  "spotify-api": spotifyMetadataDialog,
+  "back-to-spotify": spotifyImportDialog,
   "spotify-help": () => native.invoke("spotify_help"),
   "spotify-start": () => startSpotifyImport(),
   "spotify-job-pause": () => spotifyJob.command('pause', { jobId: spotifyJob.state.jobId }),

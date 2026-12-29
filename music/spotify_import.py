@@ -37,8 +37,11 @@ def recording_fields(fields):
     if not isinstance(title, str) or not title.strip() or not str(credits).strip():
         return None
     uri = str(fields.get('trackuri') or fields.get('spotifyuri') or fields.get('uri') or fields.get('trackurl') or '')
-    match = re.search(r'(?:spotify:track:|open\.spotify\.com/track/)([A-Za-z0-9]{22})(?:\b|$)', uri)
+    match = re.search(r'(?:spotify:track:|open\.spotify\.com/(?:intl-[a-zA-Z-]+/)?track/)([A-Za-z0-9]{22})(?:\b|$)', uri)
     uri = 'spotify:track:' + match.group(1) if match else ''
+    track_id = str(fields.get('spotifytrackid') or fields.get('trackid') or '')
+    if not uri and re.fullmatch('[A-Za-z0-9]{22}', track_id):
+        uri = 'spotify:track:' + track_id
     milliseconds = fields.get('durationms') or fields.get('trackdurationms')
     try:
         duration = float(milliseconds) / 1000 if milliseconds is not None else float(fields.get('duration') or 0)
@@ -156,8 +159,8 @@ def write_pages(result, directory):
     return result
 
 
-def from_url(value):
-    """Read only metadata published in a public Spotify embed, without a login."""
+def from_url(value, *, cached=None):
+    """Prefer authorized public playlist metadata, then try the public embed."""
     from urllib.parse import urlparse
     import requests
     value = value.strip()
@@ -166,10 +169,14 @@ def from_url(value):
         url = urlparse(value)
         if url.scheme != 'https' or url.hostname != 'open.spotify.com':
             raise ValueError('Paste a Spotify playlist link, or import a Spotify export file for Liked Songs.')
-        match = re.fullmatch(r'/(?:embed/)?playlist/([A-Za-z0-9]{22})/?', url.path)
+        match = re.fullmatch(r'/(?:intl-[a-zA-Z-]+/)?(?:embed/)?playlist/([A-Za-z0-9]{22})/?', url.path)
     if not match:
         raise ValueError('Liked Songs and private playlists require a JSON or CSV export file.')
     ident = match.group(1)
+    import spotify_api
+    entry = spotify_api.playlist(ident, cached)
+    if entry:
+        return {'collections': [entry], 'total': len(entry['tracks']), 'webApi': True}
     try:
         with requests.get('https://open.spotify.com/embed/playlist/' + ident, timeout=(6, 20), stream=True, allow_redirects=False) as response:
             if response.status_code != 200:

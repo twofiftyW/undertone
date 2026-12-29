@@ -57,6 +57,14 @@ To append tracks to an existing playlist, open that playlist and choose **Import
 
 Select **From Yandex Music**. Paste a public playlist link or choose a JSON playlist, CSV with title and artist columns, or a UTF-8 text file containing one Artist – Title pair per line. Russian CSV headings are supported. Select a destination playlist or Liked Songs, check the track count, then confirm. Private playlists require an export. Undertone imports the metadata and looks for recordings in Monochrome.
 
+### Optional Spotify Web API metadata
+
+On desktop or Android, go to **Import → From Spotify → Spotify Web API**. Create a Web API app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), register `http://127.0.0.1:43821/callback` exactly, enter its **Client ID**, and finish sign-in in your browser. Do not enter a client secret. Spotify’s developer-mode eligibility, user allowlist and endpoint restrictions apply.
+
+This uses authorization code + PKCE, with no private-library or playback permissions. Tokens are stored in the native app data directory on this device, not in synced library data. Use **Disconnect** there to remove the local session; revoke the grant on Spotify’s [apps page](https://www.spotify.com/account/apps/) if needed.
+
+For supported public playlist links Undertone tries the Web API first. File previews are still parsed locally. During matching, including **Rematch songs**, exact Spotify track IDs retrieve title, credits, album, duration and ISRC when available. Only the ID goes to Spotify for track lookups. The app caches successful track responses for a day; the original import is retained. Missing IDs, restricted API access or network errors fall back to the existing matching flow. No Spotify audio is requested.
+
 ### Spotify playlists and Liked Songs
 
 1. Select a Spotify account-data **ZIP**, its **Playlist / YourLibrary JSON files**, or a playlist **CSV** with song titles and artists. The dialog can open Spotify’s account privacy page to help obtain an export.
