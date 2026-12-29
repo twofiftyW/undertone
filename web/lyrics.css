@@ -139,10 +139,11 @@ dialog[data-kind="lyrics"] [hidden] { display: none; }
 }
 .lyrics-scroll::-webkit-scrollbar { display: none; }
 .lyrics-scroll:focus-visible { outline: 2px solid #ffffff9c; outline-offset: -2px; border-radius: 10px; }
-/* Extra scroll space lets the first and last lines reach the playback position, too. */
+/* Show upcoming lines immediately. Keep space to center the last line. */
 .lyrics-scroll[data-kind="timed"]::before, .lyrics-scroll[data-kind="timed"]::after {
   content: ""; display: block; height: 50%; pointer-events: none;
 }
+.lyrics-scroll[data-kind="timed"]::before { height:11% }
 .lyrics-line, .lyrics-plain {
   width: 100%;
   padding-inline: 8px;

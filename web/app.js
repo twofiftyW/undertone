@@ -1,3 +1,4 @@
+import { playbackIndices, queueMarkup, queueSections } from './queue.js';
 import { preferences, storePreferences, setScale } from './preferences.js';
 import { formatTime, escapeHTML as h, fileMetadata, nextQueueIndex, shuffleQueueKeys, filterPlaylistTracks, removePlaylistEntry, matches, emptyLibrary, rankTracks, sortReleases, sortPlaylists, queueEntries, moveQueueEntry, playableSelection, insertUpNext, listeningArtists } from "./core.js";
 import { searchSources } from './search.js';
@@ -20,7 +21,7 @@ import { deviceLink } from './link.js';
 import { TrackWindows } from './track-window.js';
 import { appUpdates } from './updates.js';
 import { accountSettings } from './accounts.js';
-import { swipeToQueue } from './swipe.js';
+import { swipeToQueue, swipePlayer } from './swipe.js';
 import { appLanguage, setLanguage, tr, countLabel, translateStatic } from './i18n.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -117,6 +118,8 @@ let nextPreload = null;
 let queueSession = '';
 let queueAddMode = false;
 let draggedQueueKey = '';
+let earlier = false, editingQueue = false, queueLimit = 80;
+let lastQueueKey, lastOrderRevision;
 const downloadErrors = new Map();
 let spotifyState = null;
 const resolvedSpotifyTracks = new Map();
@@ -747,6 +750,11 @@ function updatePlayIcons() {
   $("#play-pause").innerHTML = icon(playing ? "pause" : "play");
   $("#play-pause").setAttribute("aria-label", playing ? tr("Pause") : tr("Play"));
   $("#play-pause").setAttribute("aria-busy", loading);
+  const toggle = $('.q-toggle');
+  if (toggle) {
+    toggle.innerHTML = icon(playing ? 'pause' : 'play');
+    toggle.setAttribute('aria-label', tr(playing ? 'Pause' : 'Play'));
+  }
   document.querySelectorAll("[data-track-id]").forEach((element) => element.classList.toggle("current", element.dataset.trackId === current?.id));
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = playing ? "playing" : "paused";
 }
@@ -819,7 +827,7 @@ function updateStage() {
     control.setAttribute('aria-label', $('#' + action).getAttribute('aria-label'));
     control.classList.toggle('single', action === 'repeat' && repeat === 'one');
   }
-  const i = nativeAudio && nativeUpcoming >= 0 ? nativeUpcoming :
+  const i = nativeAudio && shuffle && !shuffleOrder.length ? nativeUpcoming :
     nextQueueIndex(queue, queueIndex, shuffle && shuffleOrder, { direction: 1, repeat, ended: false });
   const upcoming = queue[i];
   $('.stage-next div').innerHTML = upcoming ?
@@ -1099,13 +1107,41 @@ function primeNextTrack() {
   })();
 }
 
-function renderQueue() {
+function showQueue(open) {
+  $('#queue-panel').classList.toggle('hidden', !open);
+  $('#queue-toggle').classList.toggle('on', open);
+  $('#queue-toggle').setAttribute('aria-expanded', open);
+  earlier = editingQueue = false;
+  renderQueue(true);
+  if (open) $('#queue-panel [data-action="queue"]').focus({ preventScroll: true });
+  else $('#queue-toggle').focus({ preventScroll: true });
+}
+
+function queueOrder() {
+  return playbackIndices(queue, shuffle && shuffleOrder);
+}
+
+function renderQueue(reset = false) {
   updateStage();
-  if (native && $("#queue-panel").classList.contains("hidden")) {
-    $("#queue-content").replaceChildren();
+  const content = $('#queue-content');
+  if ($('#queue-panel').classList.contains('hidden')) {
+    content.replaceChildren();
     return;
   }
-  $("#queue-content").innerHTML = `<button class="secondary-btn queue-add-button" data-action="queue-add">${icon('plus')}${h(tr("Add songs"))}</button><p class="queue-hint">${h(tr(nativeAudio ? "Use the arrow buttons to reorder songs." : "Drag to reorder, or use the arrow buttons."))}</p>` + (!queue.length ? `<p class="queue-empty">${h(tr("Add songs from Search or any song’s menu."))}</p>` : `${queueIndex > 0 ? `<p class="queue-caption">${h(tr("EARLIER"))}</p>` : ''}${queue.map((track, index) => `${index === queueIndex ? `<p class="queue-caption">${h(tr("NOW PLAYING"))}</p>` : index === queueIndex + 1 ? `<p class="queue-caption">${h(tr("UP NEXT"))}</p>` : ''}<div class="queue-item ${index === queueIndex ? 'current' : ''}" draggable="true" data-queue-key="${h(track.queueKey)}"><button class="queue-track" data-action="queue-play" data-index="${index}"><span class="thumb art-placeholder">${art(track)}</span><div><strong>${h(track.title)}</strong><small>${h(track.artist)} · ${formatTime(track.duration)}</small></div></button><div class="queue-controls"><button class="icon-btn" data-action="queue-move" data-index="${index}" data-direction="-1" aria-label="${h(tr('Move {title} up', { title: track.title }))}" ${index === 0 ? 'disabled' : ''}>${icon('up')}</button><button class="icon-btn" data-action="queue-move" data-index="${index}" data-direction="1" aria-label="${h(tr('Move {title} down', { title: track.title }))}" ${index === queue.length - 1 ? 'disabled' : ''}>${icon('down')}</button>${index !== queueIndex ? `<button class="icon-btn" data-action="queue-remove" data-index="${index}" aria-label="${h(tr('Remove {title} from queue', { title: track.title }))}">${icon('close')}</button>` : ''}</div></div>`).join('')}`);
+  if (lastQueueKey !== current?.queueKey) {
+    lastQueueKey = current?.queueKey;
+    earlier = editingQueue = false;
+    reset = true;
+  }
+  if (reset) queueLimit = 80;
+  const scroll = reset ? 0 : $('.q-list')?.scrollTop || 0;
+  const order = queueOrder();
+  const sections = queueSections(order, queueIndex);
+  if (!sections.earlier.length) earlier = false;
+  if ((earlier ? sections.earlier : sections.next).length < 2) editingQueue = false;
+  content.innerHTML = queueMarkup({ queue, index: queueIndex, order, earlier, editing: editingQueue,
+    limit: queueLimit, shuffle, repeat, mobile: mobileApp, playing, art, icon });
+  $('.q-list').scrollTop = scroll;
 }
 
 function syncQueue() {
@@ -1129,14 +1165,28 @@ function enqueueTracks(list) {
   toast(wasShuffled ? tr("Added to queue. Shuffle turned off.") : tr("Added to queue."));
 }
 
-function reorderQueue(from, to) {
-  if (from === to || ![from, to].every(n => Number.isInteger(n) && n >= 0 && n < queue.length)) return;
+function reorderQueue(from, to, playNext = false) {
+  const order = queueOrder();
+  const start = order.indexOf(from), active = order.indexOf(queueIndex);
+  const end = playNext ? active + (start > active ? 1 : 0) : order.indexOf(to);
+  if (start < 0 || end < 0 || start === end || start === active || end >= queue.length) return;
   const direction = document.activeElement?.dataset.action === 'queue-move' ? document.activeElement.dataset.direction : null;
-  const result = moveQueueEntry(queue, queueIndex, from, to);
-  queue = result.queue; queueIndex = result.index;
-  if (shuffle) { shuffle = false; updateModes(); toast(tr("Queue reordered. Shuffle turned off.")); }
+  // Freeze the visible shuffle order before editing it. The active occurrence stays loaded.
+  const result = moveQueueEntry(order.map(i => queue[i]), active, start, end);
+  queue = result.queue;
+  queueIndex = result.index;
+  const wasShuffled = shuffle;
+  if (shuffle) { shuffle = false; updateModes(); }
+  if (playNext) {
+    earlier = editingQueue = false;
+    toast(tr(wasShuffled ? 'Added to play next. Shuffle turned off.' : 'Added to play next.'));
+  } else if (wasShuffled) toast(tr('Queue reordered. Shuffle turned off.'));
   syncQueue();
-  if (direction) document.querySelector(`[data-action="queue-move"][data-index="${to}"][data-direction="${direction}"]:not(:disabled)`)?.focus({ preventScroll: true });
+  if (playNext) $('.q-list').scrollTop = 0;
+  if (direction) {
+    const buttons = [...document.querySelectorAll(`[data-action="queue-move"][data-index="${end}"]:not(:disabled)`)];
+    (buttons.find(b => b.dataset.direction === direction) || buttons[0])?.focus();
+  }
 }
 
 async function pinPlaylist(id) {
@@ -1273,7 +1323,7 @@ async function addTrackToPlaylist(playlistId, trackId) {
 }
 
 function about() {
-  const version = updates?.version || "0.1.7 Beta";
+  const version = updates?.version || "0.1.8 Beta";
   openDialog(`${settingsHeader('about')}<div class="about-brand"><img data-app-icon src="${appIconPath()}" width="44" height="44" alt=""><h2>undertone.</h2></div><div class="about-list"><div><strong>${h(tr("Music, with less noise."))}</strong>${h(tr("No app account, ads, or subscription."))}</div><div><strong>${h(tr("Search Monochrome."))}</strong>${h(tr("Songs, artists, albums, and release tracks come from its public Tracks catalog."))}</div><div><strong>${h(tr("Artist mixes."))}</strong>${h(tr("Your listening and likes choose an artist, then mix more of their catalog. This source doesn’t currently provide similar-artist recommendations."))}</div><div><strong>${h(tr("Sound that follows your computer."))}</strong>${h(tr("Undertone has its own volume channel and uses your system’s default output."))}</div><div><strong>${h(tr("Listen offline."))}</strong>${h(tr("Download songs, albums, or playlists. Saved audio is used before an internet stream."))}</div><div><strong>${h(tr("Bring your Spotify library."))}</strong>${h(tr("Import playlists and Liked Songs from account-data JSON/ZIP files or playlist CSVs. Unmatched songs stay visible for review."))}</div><div><strong>${h(tr("Your collection stays yours."))}</strong>${h(tr("Imported files, downloads, and your library stay on this device. Connect your phone and PC to copy them over Wi-Fi."))}</div><div><strong>${h(tr("A few shortcuts."))}</strong>${h(tr("Space to play or pause. / to search. M to mute."))}</div></div><p class="about-version">Undertone ${h(version)} · ${platform === "ios" ? "iOS" : nativeAudio ? "Android" : platform === "windows" ? "Windows" : "Linux"}</p>`, 'settings-about');
 }
 
@@ -2251,7 +2301,17 @@ const actions = {
   },
   repeat: () => { repeat = { off: "all", all: "one", one: "off" }[repeat]; localStorage.setItem('undertone.repeat', repeat); preferencesChanged(); updateModes(); if (nativeAudio) nativeAudio.command("repeat", repeat); else primeNextTrack(); },
   mute: () => { audio.muted = !audio.muted; updateVolume(); if (nativeAudio) nativeAudio.command("volume", String(audio.muted ? 0 : audio.volume)); },
-  queue: () => { const open = $("#queue-panel").classList.toggle("hidden") === false; $("#queue-toggle").classList.toggle("on", open); $("#queue-toggle").setAttribute("aria-expanded", open); renderQueue(); },
+  queue: () => showQueue($('#queue-panel').classList.contains('hidden')),
+  'stage-queue': () => { closeDialog(); showQueue(true); },
+  'queue-tab': button => {
+    earlier = button.dataset.section === 'earlier';
+    editingQueue = false;
+    renderQueue(true);
+    $('.q-tabs [aria-pressed=true]')?.focus();
+  },
+  'queue-edit': () => { editingQueue = !editingQueue; renderQueue(); $('[data-action="queue-edit"]')?.focus(); },
+  'queue-more': () => { queueLimit += 80; renderQueue(); },
+  'queue-next': button => reorderQueue(Number(button.dataset.index), null, true),
   lyrics: () => {
     if (!current || lyricsSession.unavailable) return;
     showTrackLyrics();
@@ -2270,7 +2330,11 @@ const actions = {
   'browse-server': () => { searchName('', 'navidrome'); },
   'lyrics-config': lyricsSettings,
   "queue-play": (button) => playAt(Number(button.dataset.index)),
-  expand: () => { if (current) showTrackLyrics(); else actions.queue(); },
+  expand: () => {
+    if (!current) return actions.queue();
+    if (!$('#queue-panel').classList.contains('hidden')) showQueue(false);
+    showTrackLyrics();
+  },
   'reader-toggle': () => {
     if (lyricsSession.unavailable) return;
     const reading = dialog.classList.toggle('reading');
@@ -2295,9 +2359,14 @@ const actions = {
   "add-queue": async () => { const track = getTrack(pendingTrack); if (!track) return; closeDialog(); const playable = await playableRecording(track); if (playable) enqueueTracks([playable]); },
   "pin-playlist": button => pinPlaylist(button.dataset.id),
   "queue-add-track": async button => { const track = getTrack(button.dataset.id); if (!track) return; const playable = await playableRecording(track); if (playable) enqueueTracks([playable]); },
-  "queue-add": () => { queueAddMode = true; $('#queue-panel').classList.add('hidden'); $('#queue-toggle').setAttribute('aria-expanded', 'false'); $('#queue-toggle').classList.remove('on'); navigate('search'); $('#search').focus(); },
-  "queue-add-done": () => { queueAddMode = false; render(); $('#queue-panel').classList.remove('hidden'); $('#queue-toggle').setAttribute('aria-expanded', 'true'); $('#queue-toggle').classList.add('on'); renderQueue(); },
-  "queue-move": button => { const from = Number(button.dataset.index); reorderQueue(from, from + Number(button.dataset.direction)); },
+  "queue-add": () => { queueAddMode = true; showQueue(false); navigate('search'); $('#search').focus(); },
+  "queue-add-done": () => { queueAddMode = false; render(); showQueue(true); },
+  "queue-move": button => {
+    const from = Number(button.dataset.index);
+    const sections = queueSections(queueOrder(), queueIndex);
+    const rows = earlier ? sections.earlier : sections.next;
+    reorderQueue(from, rows[rows.indexOf(from) + Number(button.dataset.direction)]);
+  },
   "queue-remove": button => { const index = Number(button.dataset.index); if (index === queueIndex || !queue[index]) return; queue.splice(index, 1); if (index < queueIndex) queueIndex--; syncQueue(); },
   "remove-playlist-track": async button => {
     const p = playlist();
@@ -2343,6 +2412,11 @@ const actions = {
 
 if (mobileApp) {
   document.body.classList.add('android-app');
+  if (platform === 'android' && nativeAudio) {
+    const area = $('.now-playing');
+    area.insertAdjacentHTML('beforeend', `<span class="skip-cue skip-back">${icon('prev')}</span><span class="skip-cue skip-forward">${icon('next')}</span>`);
+    swipePlayer(area, () => Boolean(current), direction => nativeAudio.command(direction < 0 ? 'skipPrevious' : 'next', ''));
+  }
   swipeToQueue(view, id => { if (getTrack(id)?.source !== 'unmatched') actions['queue-add-track']({ dataset: { id } }); });
 }
 
@@ -2354,7 +2428,7 @@ function updateModes() {
   $("#repeat").setAttribute("aria-pressed", repeat !== "off");
   $("#repeat").setAttribute("aria-label", tr(repeat === 'one' ? 'Repeat one' : repeat === 'all' ? 'Repeat all' : 'Repeat off'));
   $(".repeat-one").classList.toggle("hidden", repeat !== "one");
-  updateStage();
+  renderQueue();
 }
 
 function updateVolume() {
@@ -2521,7 +2595,10 @@ audio.addEventListener("error", () => {
 document.addEventListener("keydown", (event) => {
   const editing = /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) || event.target.isContentEditable;
   if (event.key === 'Escape' && lyricsView.isOpen()) return;
-  if (event.key === "Escape") { document.body.classList.remove("player-expanded"); $("#queue-panel").classList.add("hidden"); $("#queue-toggle").classList.remove("on"); $("#queue-toggle").setAttribute("aria-expanded", "false"); }
+  if (event.key === "Escape" && !dialog.open) {
+    if (!$("#queue-panel").classList.contains("hidden")) showQueue(false);
+    else document.body.classList.remove("player-expanded");
+  }
   if (editing || dialog.open || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === "/") { event.preventDefault(); navigate("search"); }
   if (event.code === "Space" && !event.target.closest("button")) { event.preventDefault(); togglePlayback(); }
@@ -2587,6 +2664,11 @@ if (nativeAudio) {
       lastSnapshot = snapshot;
       const state = JSON.parse(snapshot);
       if (state.session && state.session !== queueSession) return;
+      if (state.orderRevision !== lastOrderRevision) {
+        lastOrderRevision = state.orderRevision;
+        shuffleOrder = state.shuffle ? JSON.parse(nativeAudio.shuffleOrder()) : [];
+        renderQueue();
+      }
       if (state.eqError && !eqError) toast(tr('Equalizer unavailable on this output.'));
       eqError = state.eqError;
       nativeLevel = state.wave?.length ? state.wave : state.level ?? 0;

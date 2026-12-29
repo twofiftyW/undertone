@@ -35,20 +35,7 @@ class EngineInstrumentation : Instrumentation() {
                     val activity = startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     val bridge = PlaybackBridge(context)
                     try {
-                        // Wait for the fresh profile's sign-out cleanup to stop any old session.
-                        val started = CountDownLatch(1)
-                        runOnMainSync {
-                            val root = activity.findViewById<ViewGroup>(android.R.id.content)
-                            val web = (root.getChildAt(0) as ViewGroup).getChildAt(0) as WebView
-                            fun checkGate() {
-                                web.evaluateJavascript("!!document.querySelector('dialog[open][data-kind=login]')") {
-                                    if (it == "true") started.countDown()
-                                    else if (started.count > 0) web.postDelayed({ checkGate() }, 100)
-                                }
-                            }
-                            checkGate()
-                        }
-                        check(started.await(12, TimeUnit.SECONDS)) { "Use a fresh emulator profile" }
+                        awaitFreshProfile(activity)
                         bridge.loadQueue(JSONObject().put("tracks", JSONArray().put(sample)).put("index", 0).put("volume", 0).toString())
                         val manager = context.getSystemService(android.app.NotificationManager::class.java)
                         waitFor("Missing media session or notification artwork") { state ->
@@ -123,7 +110,7 @@ class EngineInstrumentation : Instrumentation() {
                 if (arguments.getString("shuffle_only") == "true") {
                     val activity = startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     val bridge = PlaybackBridge(context)
-                    try { checkFiniteShuffle(bridge) }
+                    try { awaitFreshProfile(activity); checkFiniteShuffle(bridge) }
                     finally { bridge.command("stop", ""); runOnMainSync { activity.finish() } }
                     results.putString("result", "PASS: finite offline Android shuffle and queue transitions")
                     finish(Activity.RESULT_OK, results)
@@ -266,18 +253,47 @@ class EngineInstrumentation : Instrumentation() {
         }
     }
 
-    private fun fixture(letter: Char): JSONObject {
+    private fun fixture(letter: Char, seconds: Int = 3): JSONObject {
         val filename = letter.toString().repeat(64) + ".wav"
-        val samples = 8000 * 2 * 3
+        val samples = 8000 * 2 * seconds
         val wav = ByteBuffer.allocate(44 + samples).order(ByteOrder.LITTLE_ENDIAN)
         wav.put("RIFF".toByteArray()).putInt(36 + samples).put("WAVEfmt ".toByteArray()).putInt(16)
         wav.putShort(1).putShort(1).putInt(8000).putInt(16000).putShort(2).putShort(16)
         wav.put("data".toByteArray()).putInt(samples)
         File(targetContext.filesDir, "audio").apply { mkdirs() }.resolve(filename).writeBytes(wav.array())
-        return JSONObject().put("id", "local:$letter").put("fileId", filename).put("source", "local").put("title", "Fixture $letter").put("duration", 3).put("queueKey", "fixture-$letter").put("playlistId", "pc-test")
+        return JSONObject().put("id", "local:$letter").put("fileId", filename).put("source", "local").put("title", "Fixture $letter").put("duration", seconds).put("queueKey", "fixture-$letter").put("playlistId", "pc-test")
+    }
+
+    private fun awaitFreshProfile(activity: Activity) {
+        // Wait for the fresh profile's sign-out cleanup to stop any old session.
+        val started = CountDownLatch(1)
+        runOnMainSync {
+            val root = activity.findViewById<ViewGroup>(android.R.id.content)
+            val web = (root.getChildAt(0) as ViewGroup).getChildAt(0) as WebView
+            fun checkGate() {
+                web.evaluateJavascript("!!document.querySelector('dialog[open][data-kind=login]')") {
+                    if (it == "true") started.countDown()
+                    else if (started.count > 0) web.postDelayed({ checkGate() }, 100)
+                }
+            }
+            checkGate()
+        }
+        check(started.await(12, TimeUnit.SECONDS)) { "Use a fresh emulator profile" }
     }
 
     private fun checkFiniteShuffle(bridge: PlaybackBridge) {
+        val first = fixture('a', 15)
+        val second = fixture('b', 15)
+        bridge.loadQueue(JSONObject().put("tracks", JSONArray(listOf(first, second))).put("index", 1)
+            .put("session", "gesture-test").put("volume", 0).toString())
+        waitFor("Second fixture did not start") { it.optString("key") == "fixture-b" && it.optBoolean("playing") }
+        bridge.command("seek", "6")
+        waitFor("Seek past restart threshold failed") { it.optDouble("position") > 3.0 }
+        bridge.command("skipPrevious", "")
+        waitFor("Left swipe restarted instead of skipping back") { it.optString("key") == "fixture-a" && it.optBoolean("playing") }
+        bridge.command("next", "")
+        waitFor("Right swipe did not advance") { it.optString("key") == "fixture-b" && it.optBoolean("playing") }
+
         val original = fixture('d')
         val copy = JSONObject(original.toString()).put("queueKey", "second-occurrence")
         fun queue(index: Int, vararg entries: JSONObject): String = JSONObject()
@@ -289,6 +305,7 @@ class EngineInstrumentation : Instrumentation() {
                 it.optBoolean("playing")
         }
         bridge.command("next", "")
+        check(JSONArray(bridge.shuffleOrder()).getString(0) == "second-occurrence")
         waitFor("Explicit Next did not use the shuffle order") {
             it.optString("key") == "fixture-d" && it.optInt("index") == 0 && it.optBoolean("playing")
         }
@@ -388,10 +405,11 @@ class EngineInstrumentation : Instrumentation() {
             send(MotionEvent.ACTION_UP, 1f)
         }
         swipe(distance / 3, 0f)
-        check(js("document.querySelectorAll('.queue-item').length") == "0") { "A short swipe queued a track" }
+        check(js("document.querySelectorAll('.q-current').length") == "0") { "A short swipe queued a track" }
         swipe(distance, 0f)
+        js("document.querySelector('#queue-toggle').click()")
         val expected = JSONObject.quote(title)
-        await("Full right swipe failed. Events: ${js("window.swipeEvents.slice(-12)")}", "document.querySelectorAll('.queue-item').length === 1 && document.querySelector('.queue-item strong').textContent === $expected")
+        await("Full right swipe failed. Events: ${js("window.swipeEvents.slice(-12)")}", "document.querySelectorAll('.q-current').length === 1 && document.querySelector('.q-current strong').textContent === $expected")
         check(js("document.querySelector('#play-pause').getAttribute('aria-label')") == JSONObject.quote("Воспроизвести")) { "Swiping started playback" }
     }
 

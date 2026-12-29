@@ -17,6 +17,13 @@ export function lyricsLayout() {
           <div class="lyrics-artist" dir="auto"></div>
           <button type="button" class="icon-btn stage-like" data-action="like-current" aria-label="${tr('Like current song')}">${icon('heart')}</button></div>
       </div>
+      <div class="record-strip">
+        <button type="button" class="record-link" data-action="stage-track">
+          <span class="record-disc" aria-hidden="true"><span></span></span>
+          <span class="record-copy"><small></small><strong dir="auto"></strong><span dir="auto"></span></span>
+        </button>
+        <button type="button" class="record-queue" data-action="stage-queue">${icon('queue')}${tr('View queue')}</button>
+      </div>
       <div class="lyrics-reader">
         <div class="lyrics-scroll" role="region" aria-label="${tr('Lyrics')}" tabindex="0" hidden></div>
         <div class="lyrics-feedback">
@@ -69,8 +76,22 @@ export function showLyricsTrack(dialog, track) {
     credits.append(link);
   }
   const artwork = track.artwork || track.album?.artwork || '';
+  const album = typeof track.album === 'string' ? track.album : track.album?.title;
+  const copy = dialog.querySelector('.record-copy');
+  copy.querySelector('small').textContent = [tr(album ? 'Album' : 'Song'), track.album?.year || track.year].filter(Boolean).join(' · ');
+  copy.querySelector('strong').textContent = album || track.title;
+  copy.querySelector('span').textContent = track.artist || '';
   const previous = dialog.querySelector('.lyrics-cover img');
   if (previous.getAttribute('src') === artwork) return;
+  const label = dialog.querySelector('.record-disc span');
+  label.replaceChildren();
+  if (artwork) {
+    const image = new Image();
+    image.alt = '';
+    image.onerror = () => image.remove();
+    image.src = artwork;
+    label.append(image);
+  }
   const thumb = dialog.querySelector('.reader-art img');
   thumb.hidden = true;
   thumb.removeAttribute('src');
