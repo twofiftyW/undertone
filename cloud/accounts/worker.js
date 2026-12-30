@@ -10,8 +10,8 @@ const hash = async value => hex(new Uint8Array(await crypto.subtle.digest('SHA-2
 const headers = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, If-Match, If-None-Match',
-  'Access-Control-Expose-Headers': 'ETag, X-Library-Revision',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, If-Match, If-None-Match, Accept',
+  'Access-Control-Expose-Headers': 'ETag, X-Library-Revision, X-Library-Protocol',
   'Access-Control-Max-Age': '86400',
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff'
@@ -28,7 +28,7 @@ async function readBody(request, limit) {
   if (Number(request.headers.get('Content-Length')) > limit) throw new BodyTooLarge();
   if (!request.body) return '';
   const reader = request.body.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
   const parts = [];
   let size = 0;
   try {
@@ -212,21 +212,115 @@ async function pollSignIn(env, tokenHash) {
   return json(publicAccount({ id, login }, env));
 }
 
+// A negative part is an ordered list of SHA-256 digests, not user JSON. Legacy
+// snapshots use nonnegative parts and remain readable without a bulk migration.
+const MANIFEST = 'application/vnd.undertone.blocks+json';
+const BLOCK_LIMIT = 96 * 1024;
+const MAX_BLOCKS = 1024;
+const syncHeaders = { ...headers, 'X-Library-Protocol': 'blocks-v1' };
+const conflict = () => empty(412);
+
+async function libraryBlock(request, db, account, digest) {
+  if (request.headers.get('If-Match') !== tag(account.revision)) return conflict();
+  if (request.method === 'GET') {
+    const row = await db.prepare('SELECT body FROM library_blocks WHERE account_id = ? AND digest = ? AND staged_at = 0')
+      .bind(account.id, digest).first();
+    return row ? new Response(row.body, { headers }) : conflict();
+  }
+  if (request.method !== 'PUT') return failure('not_found', 404);
+  const body = await readBody(request, BLOCK_LIMIT);
+  if (!body || await hash(body) !== digest) return failure('invalid_request', 400);
+  const size = new TextEncoder().encode(body).length;
+  // Cap abandoned uploads per account, including very small blocks. Never
+  // replace an existing live block or move it back into staging.
+  const result = await db.prepare(`INSERT OR IGNORE INTO library_blocks
+    SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ? AND revision = ?)
+    AND (SELECT count(*) < ? AND coalesce(sum(bytes),0) + ? <= ? FROM library_blocks
+         WHERE account_id = ? AND staged_at > 0)`)
+    .bind(account.id, digest, body, size, now(), account.id, account.revision,
+      MAX_BLOCKS * 2, size, LIBRARY_LIMIT * 2, account.id).run();
+  if (!result.meta.changes) {
+    const row = await db.prepare(`SELECT revision, EXISTS(SELECT 1 FROM library_blocks
+      WHERE account_id = ? AND digest = ?) AS present FROM accounts WHERE id = ?`)
+      .bind(account.id, digest, account.id).first();
+    if (row.revision !== account.revision) return conflict();
+    if (!row.present) return failure('too_large', 413);
+  }
+  return empty(204);
+}
+
+async function commitBlocks(request, db, account) {
+  let ids;
+  const text = await readBody(request, MAX_BLOCKS * 68);
+  try { ids = JSON.parse(text); } catch { return failure('invalid_request', 400); }
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_BLOCKS ||
+      !ids.every(id => typeof id === 'string' && TOKEN.test(id))) return failure('invalid_request', 400);
+  const manifest = JSON.stringify(ids);
+  const revision = crypto.randomUUID();
+  // Check existence and total bytes (including repetitions) in the same
+  // transaction as the compare-and-swap. No library bodies enter this isolate.
+  const publish = `EXISTS (SELECT 1 FROM accounts WHERE id = ? AND revision = ?)`;
+  const [updated] = await db.batch([
+    db.prepare(`UPDATE accounts SET revision = ? WHERE id = ? AND revision = ? AND
+      (SELECT count(*) = ? AND sum(b.bytes) <= ? FROM json_each(?) j
+        JOIN library_blocks b ON b.account_id = ? AND b.digest = j.value)`)
+      .bind(revision, account.id, account.revision, ids.length, LIBRARY_LIMIT, manifest, account.id),
+    db.prepare(`INSERT INTO library_parts SELECT ?, ?, -1, ? WHERE ${publish}`)
+      .bind(account.id, revision, manifest, account.id, revision),
+    db.prepare(`DELETE FROM library_parts WHERE account_id = ? AND revision = ? AND ${publish}`)
+      .bind(account.id, account.revision, account.id, revision),
+    db.prepare(`UPDATE library_blocks SET staged_at = 0 WHERE account_id = ? AND staged_at > 0
+      AND digest IN (SELECT value FROM json_each(?)) AND ${publish}`)
+      .bind(account.id, manifest, account.id, revision),
+    db.prepare(`DELETE FROM library_blocks WHERE account_id = ?
+      AND digest NOT IN (SELECT value FROM json_each(?)) AND ${publish}`)
+      .bind(account.id, manifest, account.id, revision)
+  ]);
+  if (updated.meta.changes) return empty(204, tag(revision));
+  const { results } = await db.prepare(`SELECT j.value AS missing FROM json_each(?) j
+    WHERE NOT EXISTS (SELECT 1 FROM library_blocks b WHERE b.account_id = ? AND b.digest = j.value)`)
+    .bind(manifest, account.id).all();
+  const current = await db.prepare('SELECT revision FROM accounts WHERE id = ?').bind(account.id).first();
+  if (current.revision !== account.revision) return conflict();
+  return results.length ? json({ missing: results.map(row => row.missing) }, 409) : failure('too_large', 413);
+}
+
 async function getLibrary(request, db, account) {
   const etag = tag(account.revision);
-  if (request.headers.get('If-None-Match') === etag) return empty(304, etag);
-  const { results } = await db.prepare(`SELECT accounts.revision, library_parts.body
+  if (request.headers.get('If-None-Match') === etag) {
+    return new Response(null, { status: 304, headers: { ...syncHeaders, ETag: etag, 'X-Library-Revision': etag } });
+  }
+  if (request.headers.get('Accept') === MANIFEST && account.revision !== '0') {
+    // Legacy libraries are already split into UTF-8-safe parts. Let an
+    // upgraded client fetch those individually on its first sync.
+    const row = await db.prepare(`SELECT part, CASE WHEN part = -1 THEN body END AS manifest
+      FROM library_parts WHERE account_id = ? AND revision = ? ORDER BY part DESC LIMIT 1`)
+      .bind(account.id, account.revision).first();
+    if (!row) return conflict();
+    return new Response(row.manifest ?? JSON.stringify({ legacyParts: row.part + 1 }), {
+      headers: { ...syncHeaders, 'Content-Type': MANIFEST, ETag: etag, 'X-Library-Revision': etag }
+    });
+  }
+  const { results } = await db.prepare(`SELECT accounts.revision, library_parts.part, library_parts.body
     FROM accounts LEFT JOIN library_parts ON library_parts.account_id = accounts.id AND library_parts.revision = accounts.revision
     WHERE accounts.id = ? ORDER BY library_parts.part`).bind(account.id).all();
-  return new Response(results.map(part => part.body || '').join(''), {
-    headers: { ...headers, 'Content-Type': 'text/plain; charset=utf-8', ETag: tag(results[0].revision), 'X-Library-Revision': tag(results[0].revision) }
-  });
+  const revision = tag(results[0].revision);
+  let body = results.map(part => part.body || '').join('');
+  if (results[0].part === -1) {
+    // Older clients still receive the same complete version-1 JSON.
+    const rows = await db.prepare(`SELECT b.body FROM json_each(?) j LEFT JOIN library_blocks b
+      ON b.account_id = ? AND b.digest = j.value ORDER BY j.key`).bind(body, account.id).all();
+    if (rows.results.some(row => row.body == null)) return failure('unavailable', 503);
+    body = rows.results.map(row => row.body).join('');
+  }
+  return new Response(body, { headers: { ...syncHeaders, 'Content-Type': 'text/plain; charset=utf-8', ETag: revision, 'X-Library-Revision': revision } });
 }
 
 async function putLibrary(request, db, account) {
   const etag = request.headers.get('If-Match') || '';
   if (!etag.startsWith('"') || !etag.endsWith('"') || !REVISION.test(etag.slice(1, -1))) return failure('invalid_request', 400);
   if (etag !== tag(account.revision)) return empty(412);
+  if (request.headers.get('Content-Type') === MANIFEST) return commitBlocks(request, db, account);
   let body;
   try {
     const source = request.headers.get('Content-Type') === 'application/gzip' && request.body
@@ -256,6 +350,9 @@ async function putLibrary(request, db, account) {
       .bind(account.id, revision, part, body.slice(offset, end), account.id, revision));
     offset = end;
   }
+  statements.push(db.prepare(`DELETE FROM library_blocks WHERE account_id = ?
+    AND EXISTS (SELECT 1 FROM accounts WHERE id = ? AND revision = ?)`)
+    .bind(account.id, account.id, revision));
   const [updated] = await db.batch(statements);
   return updated.meta.changes ? empty(204, tag(revision)) : empty(412);
 }
@@ -290,13 +387,22 @@ async function route(request, env) {
     return path === '/v1/sign-in' ? startSignIn(env) : passwordSignIn(request, env, path === '/v1/register');
   }
   const music = method === 'POST' && /^\/v1\/navidrome\/(ping|stream|download|search3|getCoverArt)$/.exec(path);
-  if (!music && !['/v1/sign-in/poll', '/v1/session', '/v1/library', '/v1/genius'].includes(path)) return failure('not_found', 404);
+  const block = /^\/v1\/library\/blocks\/([a-f0-9]{64})$/.exec(path);
+  const legacy = method === 'GET' && /^\/v1\/library\/parts\/(\d{1,3})$/.exec(path);
+  if (!legacy && !block && !music && !['/v1/sign-in/poll', '/v1/session', '/v1/library', '/v1/genius'].includes(path)) return failure('not_found', 404);
   const token = /^Bearer (\w+)$/.exec(request.headers.get('Authorization') || '')?.[1] || '';
   if (!TOKEN.test(token)) return failure('signed_out', 401);
   const tokenHash = await hash(token);
   if (method === 'POST' && path === '/v1/sign-in/poll') return pollSignIn(env, tokenHash);
   const account = await session(env.DB, tokenHash);
   if (!account) return failure('signed_out', 401);
+  if (legacy) {
+    if (request.headers.get('If-Match') !== tag(account.revision)) return conflict();
+    const row = await env.DB.prepare('SELECT body FROM library_parts WHERE account_id = ? AND revision = ? AND part = ?')
+      .bind(account.id, account.revision, Number(legacy[1])).first();
+    return row ? new Response(row.body, { headers }) : conflict();
+  }
+  if (block) return libraryBlock(request, env.DB, account, block[1]);
   if (music) return homeMusic(request, env, account, music[1]);
   if (method === 'POST' && path === '/v1/genius') return geniusSearch(request, env, account);
   if (method === 'GET' && path === '/v1/session') return json(publicAccount(account, env));
@@ -323,6 +429,7 @@ export default {
     const time = now();
     const db = env.DB;
     await db.batch([
+      db.prepare('DELETE FROM library_blocks WHERE staged_at > 0 AND staged_at <= ?').bind(time - DAY),
       db.prepare('DELETE FROM invites WHERE expires_at <= ?').bind(time),
       db.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(time),
       db.prepare('DELETE FROM sign_ins WHERE expires_at <= ?').bind(time)

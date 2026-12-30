@@ -5,6 +5,8 @@ export default defineConfig({
     name: 'undertone-accounts',
     entrypoint: './worker.js',
     compatibilityDate: '2026-11-23',
+    // The production D1 primary is in Eastern Europe (EEUR).
+    placement: { region: 'gcp:europe-central2' },
     env: {
       ...(process.env.UNDERTONE_NAVIDROME_SERVICE_ID ? {
         NAVIDROME: bindings.vpcService({ id: process.env.UNDERTONE_NAVIDROME_SERVICE_ID })

@@ -1,3 +1,4 @@
+import { manifestType, pullBlocks, pushBlocks } from './library-sync.js';
 import { preferences } from './preferences.js';
 import {
   accountSnapshot, activateAccountLibrary, applyAccountSnapshot, decodeSnapshot, encodeSnapshot,
@@ -10,8 +11,10 @@ import { tr } from './i18n.js';
 const KEY = 'undertone.account.session';
 const TOKEN = /^[a-f0-9]{64}$/;
 const GITHUB_URL = 'https://github.com/login/device';
-const POLL_INTERVAL = 6000;
-const EDIT_DELAY = 220;
+const POLL_INTERVAL = 30000;
+const EDIT_DELAY = 900;
+const MAX_EDIT_WAIT = 5000;
+export const retryDelay = failures => Math.min(300000, 5000 * 2 ** Math.min(failures, 6));
 
 // Compression at the edge can turn the Worker's quoted UUID into a weak
 // ETag. The library protocol compares the revision itself on GET and PUT.
@@ -38,12 +41,13 @@ function validAccount(value) {
   return /^(?:[1-9]\d{0,19}|local:[a-f0-9-]{36})$/.test(value?.id || '') && typeof value?.login === 'string';
 }
 
-async function request(path, { token, method = 'GET', body, etag } = {}) {
+async function request(path, { token, method = 'GET', body, etag, type } = {}) {
   const headers = new Headers();
   if (token) headers.set('Authorization', 'Bearer ' + token);
-  if (etag) headers.set(method === 'PUT' ? 'If-Match' : 'If-None-Match', etag);
-  if (body !== undefined) headers.set('Content-Type', ['library', 'genius'].includes(path) ? 'text/plain' : 'application/json');
-  if (path === 'library' && method === 'PUT' && body.length >= 32768 && globalThis.CompressionStream) {
+  if (path === 'library' && method === 'GET' && globalThis.crypto?.subtle) headers.set('Accept', manifestType);
+  if (etag) headers.set(method === 'PUT' || path.startsWith('library/') ? 'If-Match' : 'If-None-Match', etag);
+  if (body !== undefined) headers.set('Content-Type', type || (path.startsWith('library') || path === 'genius' ? 'text/plain' : 'application/json'));
+  if (!type && path === 'library' && method === 'PUT' && body.length >= 32768 && globalThis.CompressionStream) {
     // Older WebViews can always send the original version-1 JSON.
     try {
       const stream = new Blob([body]).stream().pipeThrough(new CompressionStream('gzip'));
@@ -52,13 +56,17 @@ async function request(path, { token, method = 'GET', body, etag } = {}) {
     } catch { /* Send plain JSON if compression is unavailable. */ }
   }
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), path === 'library' ? 30000 : 20000);
+  const timeout = setTimeout(() => controller.abort(), path.startsWith('library') ? 30000 : 20000);
   try {
     const reply = await fetch(accountOrigin + '/v1/' + path, {
       method, headers, body, credentials: 'omit', cache: 'no-store', redirect: 'error',
       referrerPolicy: 'no-referrer', signal: controller.signal
     });
-    return { ok: reply.ok, status: reply.status, headers: reply.headers, text: await reply.text() };
+    // A block can start with U+FEFF inside a song title. Response.text()
+    // would drop that code point as a byte order mark.
+    const text = path.startsWith('library/')
+      ? new TextDecoder('utf-8', { ignoreBOM: true }).decode(await reply.arrayBuffer()) : await reply.text();
+    return { ok: reply.ok, status: reply.status, headers: reply.headers, text };
   } finally {
     clearTimeout(timeout);
   }
@@ -90,6 +98,9 @@ export function accountSettings({ dialog, dialogTop, openDialog, readLibrary, pe
   let lastSync = 0;
   let dirty = true;
   let retries = 0;
+  let retryAt = 0;
+  let editStarted = 0;
+  let useBlocks = false;
 
   function refreshPlayback() {
     if (platform !== 'android') return;
@@ -276,6 +287,8 @@ spellcheck="false" autocomplete="off" data-account-code>`;
   async function clearSession(message = '') {
     clearTimeout(syncTimer);
     session = null;
+    retryAt = retries = editStarted = 0;
+    useBlocks = false;
     gate();
     lastSync = 0;
     problem = message;
@@ -290,12 +303,13 @@ spellcheck="false" autocomplete="off" data-account-code>`;
     if (!session || !storageReady) return;
     remoteCheck ||= pull;
     clearTimeout(syncTimer);
-    syncTimer = setTimeout(sync, delay);
+    syncTimer = setTimeout(sync, Math.max(delay, retryAt - Date.now()));
   }
 
   async function sync() {
     const current = session;
     if (!current) return;
+    if (Date.now() < retryAt) { schedule(true); return; }
     if (inSync) { syncQueued = true; return; }
     const id = current.user.id;
     const library = readLibrary();
@@ -308,11 +322,13 @@ spellcheck="false" autocomplete="off" data-account-code>`;
     }
     if (!remoteCheck && !fullPull && known && sameSnapshot(accountSnapshot(library), initial)) {
       dirty = false;
+      editStarted = 0;
       return;
     }
     let pull = remoteCheck || !known || fullPull;
     remoteCheck = false;
     inSync = true;
+    editStarted = 0;
     problem = '';
     // Timer-driven sync leaves the dialog controls and keyboard focus intact.
     updateSyncStatus();
@@ -353,17 +369,26 @@ spellcheck="false" autocomplete="off" data-account-code>`;
         if (next && current === session) onLibraryChange();
       }
 
-      for (let attempt = 0; attempt < 3; attempt++) {
+      const send = etag => async (path, options) => {
+        if (session !== current) throw new Error('signed_out');
+        return request(path, { ...options, token: current.token, etag });
+      };
+      for (let attempt = 0; attempt < 2; attempt++) {
         if (pull) {
           const etagHint = fullPull ? undefined : known;
           fullPull = false;
           const reply = await request('library', { token: current.token, etag: etagHint });
           if (current !== session) return;
+          if (reply.status === 412) continue;
           if (!reply.ok && reply.status !== 304) readAccountReply(reply);
+          useBlocks = reply.headers.get('X-Library-Protocol') === 'blocks-v1' && !!globalThis.crypto?.subtle;
           if (reply.status !== 304) {
             const etag = libraryRevision(reply.headers.get('X-Library-Revision') || reply.headers.get('ETag'));
             if (!reply.text && etag !== '"0"') throw new Error('offline');
-            const remote = decodeSnapshot(reply.text);
+            const text = reply.headers.get('Content-Type')?.split(';')[0] === manifestType
+              ? await pullBlocks(reply.text, initial, send(etag)) : reply.text;
+            if (current !== session) return;
+            const remote = decodeSnapshot(text);
             const local = accountSnapshot(readLibrary());
             const merged = mergeAccountSnapshots(initial, local, remote);
             dirty = !sameSnapshot(merged, remote);
@@ -374,9 +399,8 @@ spellcheck="false" autocomplete="off" data-account-code>`;
         if (dirty) {
           const outgoing = accountSnapshot(readLibrary());
           if (!sameSnapshot(outgoing, initial)) {
-            const reply = await request('library', {
-              token: current.token, method: 'PUT', etag: known, body: encodeSnapshot(outgoing)
-            });
+            const reply = useBlocks ? await pushBlocks(outgoing, send(known)) :
+              await send(known)('library', { method: 'PUT', body: encodeSnapshot(outgoing) });
             if (current !== session) return;
             if (reply.status === 412) { pull = true; continue; }
             if (!reply.ok) readAccountReply(reply);
@@ -389,17 +413,21 @@ spellcheck="false" autocomplete="off" data-account-code>`;
           dirty = !sameSnapshot(accountSnapshot(readLibrary()), initial);
           if (dirty) schedule(false, EDIT_DELAY);
         }
-        retries = 0;
+        retryAt = retries = 0;
         lastSync = Date.now();
         return;
       }
-      schedule(true, 2500);
+      throw new Error('conflict');
     } catch (error) {
       if (current !== session) return;
       if (error.message === 'signed_out') await clearSession('signed_out');
       else {
         problem = Object.hasOwn(messages, error.message) && error.message !== 'unavailable' ? error.message : 'offline';
-        if (problem === 'offline' && !document.hidden) schedule(true, Math.min(15000, 1000 * 2 ** Math.min(retries++, 4)));
+        // Focus, the poll timer and edits during a failed upload must not
+        // defeat backoff. Pull before retrying in case the last commit landed.
+        retryAt = Date.now() + (problem === 'offline' ? retryDelay(retries++) : 300000);
+        remoteCheck = true;
+        if (!document.hidden) schedule(true);
       }
     } finally {
       inSync = false;
@@ -453,13 +481,13 @@ spellcheck="false" autocomplete="off" data-account-code>`;
     },
     changed: () => {
       dirty = true;
-      if (document.hidden) void sync();
-      else schedule(false, EDIT_DELAY);
+      editStarted ||= Date.now();
+      schedule(false, Math.min(EDIT_DELAY, editStarted + MAX_EDIT_WAIT - Date.now()));
     },
     actions: {
       'account-github': () => native.invoke('github_sign_in'),
       'account-cancel': cancelSignIn,
-      'account-sync': () => { fullPull = true; schedule(true); },
+      'account-sync': () => { retryAt = 0; fullPull = true; schedule(true); },
       'account-out': async () => {
         if (!session || busy) return;
         const current = session;
