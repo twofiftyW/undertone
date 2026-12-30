@@ -103,6 +103,8 @@ test('Cloudflare accounts accept free and GitHub sign-ins and protect concurrent
   const statements = migration.replace(/^--.*$/gm, '').trim().split(/;\s*(?=CREATE |$)/).filter(Boolean);
   await db.batch(statements.map(sql => db.prepare(sql)));
   await db.prepare(await readFile(path('./migrations/0002_credentials.sql'), 'utf8')).run();
+  const blocks = await readFile(path('./migrations/0003_library_blocks.sql'), 'utf8');
+  await db.batch(blocks.trim().split(/;\s*(?=CREATE |$)/).filter(Boolean).map(sql => db.prepare(sql)));
   const api = (route, options = {}, token) => miniflare.dispatchFetch('http://undertone.test' + route, {
     ...options, headers: { ...options.headers, ...(token ? { Authorization: 'Bearer ' + token } : {}) }
   });
@@ -179,6 +181,58 @@ test('Cloudflare accounts accept free and GitHub sign-ins and protect concurrent
   assert.equal(received.headers.get('X-Library-Revision'), saved.headers.get('ETag'));
   assert.equal(await received.text(), large);
   assert.equal((await compressed(gzipSync(small))).status, 412);
+  // New clients exchange verified blocks. A failed stage or a stale writer
+  // must never expose an incomplete library, even to an old reader.
+  const { manifestType, libraryBlocks, pullBlocks, pushBlocks } = await import('../../web/library-sync.js');
+  const transfer = (token, revision, count = () => {}) => async (path, { method, body, type }) => {
+    const response = await api('/v1/' + path, { method, body, headers: {
+      'If-Match': revision, 'Content-Type': type || 'text/plain'
+    } }, token);
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
+    if (path.includes('/blocks/')) count(Buffer.byteLength(body || text));
+    return { ok: response.ok, status: response.status, text, headers: response.headers };
+  };
+  const first = snapshot(Array.from({ length: 2400 }, (_, i) => 't' + i), ['t4', 't4', 't5']);
+  const prev = received.headers.get('ETag');
+  const stage = transfer(member, prev);
+  const legacy = await api('/v1/library', { headers: { Accept: manifestType } }, member);
+  assert.equal(await pullBlocks(await legacy.text(), {}, stage), large);
+  const pieces = await libraryBlocks(first);
+  const manifest = { method: 'PUT', type: manifestType, body: JSON.stringify(pieces.ids) };
+  const key = 'library/blocks/' + pieces.ids[0];
+  assert.equal((await stage('library', manifest)).status, 409);
+  assert.equal((await stage(key, { method: 'PUT', body: 'wrong' })).status, 400);
+  assert.equal((await stage(key, { method: 'PUT', body: pieces.blocks.get(pieces.ids[0]) })).status, 204);
+  assert.equal((await stage(key, { method: 'GET' })).status, 412);
+  assert.equal(await (await get(member)).text(), large);
+  const full = await pushBlocks(first, stage);
+  assert.equal(full.status, 204);
+  const next = full.headers.get('ETag');
+  assert.equal((await stage('library', manifest)).status, 412);
+  assert.equal((await transfer(owner, result.headers.get('ETag'))(key, { method: 'GET' })).status, 412);
+  assert.equal(await (await get(member)).text(), JSON.stringify(first));
+  const second = structuredClone(first);
+  second.preferences = { repeat: 'all' };
+  let bytes = 0;
+  const delta = await pushBlocks(second, transfer(member, next, n => bytes += n));
+  assert.equal(delta.status, 204);
+  assert.ok(bytes > 0 && bytes < 100);
+  const view = await api('/v1/library', { headers: { Accept: manifestType } }, member);
+  assert.equal(view.headers.get('Content-Type'), manifestType);
+  const current = view.headers.get('ETag');
+  const cached = await get(member, current);
+  assert.equal(cached.status, 304);
+  assert.equal(cached.headers.get('X-Library-Protocol'), 'blocks-v1');
+  let fetched = 0;
+  const text = await pullBlocks(await view.text(), first, transfer(member, current, n => fetched += n));
+  assert.equal(text, JSON.stringify(second));
+  assert.equal(bytes, fetched);
+  const race = await Promise.all([transfer(member, current)('library', { ...manifest, body: JSON.stringify((await libraryBlocks(second)).ids) }), put(member, current, small)]);
+  assert.deepEqual(race.map(r => r.status).sort(), [204, 412]);
+  const winner = await get(member);
+  assert.equal(await winner.text(), race[0].ok ? JSON.stringify(second) : small);
+  assert.equal((await put(member, winner.headers.get('ETag'), small)).status, 204);
+  assert.equal((await db.prepare('SELECT count(*) AS n FROM library_blocks WHERE account_id=?').bind(user.id).first()).n, 0);
   assert.equal((await api('/v1/session', { method: 'DELETE' }, a)).status, 204);
   assert.equal((await get(a)).status, 401);
   assert.equal((await music(a, 'download')).status, 401);

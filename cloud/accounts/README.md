@@ -37,11 +37,13 @@ opens GitHub in the system browser to authorize sign-in.
 
 The first account signed in on a device starts with its existing library.
 Later changes sync after edits, when the app reconnects or comes to the
-foreground, and every six seconds while visible. Playlist order, repeated tracks,
+foreground, and every 30 seconds while visible. Playlist order, repeated tracks,
 likes, followed artists, recent listening, and portable settings are included. Imported tracks can appear on other
 devices as metadata. Downloaded or imported audio files, local paths, credentials, and volume are device-specific.
 
-The client saves incoming revisions before uploading local changes. Large uploads use gzip on compatible devices. The Worker limits the decompressed data to 24 MiB. Older clients can still send plain snapshots.
+The client saves incoming revisions before uploading local changes. Starting with 0.2.2, clients negotiate `blocks-v1` and exchange only missing, account-scoped pieces of the version-1 JSON (up to 96 KiB each). The first edit after upgrading may upload all pieces once. A D1 batch publishes the manifest only if the previous revision matches and every piece is present within the 24 MiB limit. Interrupted uploads resume on retry; the scheduled cleanup removes abandoned pieces after a day. Older clients can still read and write whole snapshots, including gzip uploads.
+
+Apply migration 0003 before deploying the Worker, and deploy before distributing the clients. Once block manifests exist, do not roll back to a Worker without support for reading them.
 
 ## Optional Android home server
 
