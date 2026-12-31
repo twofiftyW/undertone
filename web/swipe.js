@@ -51,12 +51,12 @@ export function swipeToQueue(view, add) {
   }, true);
 }
 
-// The mini-player is a two-way transport, independent of the library's add gesture.
+// Both player surfaces use two-way transport, independent of the library's add gesture.
 export function swipePlayer(area, canSkip, skip) {
   let touch, suppressUntil = 0;
   function finish(event, commit = false) {
     if (!touch || (event && touch.id !== event.pointerId)) return;
-    const { x, horizontal } = touch;
+    const { x, y, horizontal } = touch;
     touch = null;
     area.classList.remove('scrubbing-track', 'skip-ready');
     area.style.removeProperty('--track-shift');
@@ -65,13 +65,13 @@ export function swipePlayer(area, canSkip, skip) {
     suppressUntil = performance.now() + 400;
     if (!commit || !canSkip()) return;
     const dx = event.clientX - x;
-    if (Math.abs(dx) >= COMMIT_DISTANCE) skip(Math.sign(dx));
+    if (Math.abs(dx) >= Math.max(COMMIT_DISTANCE, Math.abs(event.clientY - y) * 1.4)) skip(Math.sign(dx));
   }
   area.addEventListener('pointerdown', event => {
     if (event.pointerType !== 'touch') return;
     if (!event.isPrimary) { finish(); return; }
     suppressUntil = 0;
-    if (!canSkip() || event.target.closest('#now-like')) return;
+    if (!canSkip() || event.target.closest('#now-like, .stage-like')) return;
     touch = { id: event.pointerId, x: event.clientX, y: event.clientY };
   });
   area.addEventListener('pointermove', event => {

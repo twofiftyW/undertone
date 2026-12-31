@@ -1423,6 +1423,7 @@ function openDialog(content, kind = "") {
   dialog.innerHTML = content;
   if (!dialog.open) dialog.showModal();
   if (kind === 'audio') eq.mount($('#eq'));
+  if (kind === 'lyrics') bindPlayerSwipes(dialog.querySelector('.lyrics-recording'));
   dialog.scrollTop = 0;
 }
 function dialogTop(title) { return `<div class="dialog-top"><h2 id="dialog-title">${h(title)}</h2><button class="icon-btn" data-action="close-dialog" aria-label="${h(tr("Close dialog"))}">${icon("close")}</button></div>`; }
@@ -1530,7 +1531,7 @@ async function addTrackToPlaylist(playlistId, trackId) {
 }
 
 function about() {
-  const version = updates?.version || "0.2.2 Beta";
+  const version = updates?.version || "0.2.3 Beta";
   openDialog(`${settingsHeader('about')}<div class="about-brand"><img data-app-icon src="${appIconPath()}" width="44" height="44" alt=""><h2>undertone.</h2></div><div class="about-list"><div><strong>${h(tr("Music, with less noise."))}</strong>${h(tr("No app account, ads, or subscription."))}</div><div><strong>${h(tr("Search Monochrome."))}</strong>${h(tr("Songs, artists, albums, and release tracks come from its public Tracks catalog."))}</div><div><strong>${h(tr("Artist mixes."))}</strong>${h(tr("Listening time, genres, likes and playlists shape your mixes. Discover also explores collaborators and related artists."))}</div><div><strong>${h(tr("Sound that follows your computer."))}</strong>${h(tr("Undertone has its own volume channel and uses your system’s default output."))}</div><div><strong>${h(tr("Listen offline."))}</strong>${h(tr("Download songs, albums, or playlists. Saved audio is used before an internet stream."))}</div><div><strong>${h(tr("Bring your Spotify library."))}</strong>${h(tr("Import playlists and Liked Songs from account-data JSON/ZIP files or playlist CSVs. Unmatched songs stay visible for review."))}</div><div><strong>${h(tr("Your collection stays yours."))}</strong>${h(tr("Imported files, downloads, and your library stay on this device. Connect your phone and PC to copy them over Wi-Fi."))}</div><div><strong>${h(tr("A few shortcuts."))}</strong>${h(tr("Space to play or pause. / to search. M to mute."))}</div></div><p class="about-version">Undertone ${h(version)} · ${platform === "ios" ? "iOS" : nativeAudio ? "Android" : platform === "windows" ? "Windows" : "Linux"}</p>`, 'settings-about');
 }
 
@@ -2711,13 +2712,20 @@ const actions = {
   "confirm-delete-playlist": async () => { const id = playlist()?.id; library.playlists = library.playlists.filter((p) => p.id !== id); await saveLibrary(); closeDialog(); navigate("library"); toast(tr("Playlist deleted")); },
 };
 
+function bindPlayerSwipes(area) {
+  if (platform !== 'android' || !nativeAudio) return;
+  const cover = area.querySelector('.lyrics-cover') || area;
+  cover.insertAdjacentHTML('beforeend', `<span aria-hidden="true" class="skip-cue skip-back">${icon('prev')}</span><span aria-hidden="true" class="skip-cue skip-forward">${icon('next')}</span>`);
+  swipePlayer(area, () => Boolean(current) && !area.closest('.reading'), direction => {
+    // A cold-start bookmark has a JS queue but no running playback service yet.
+    if (restoredTime !== null) return step(direction);
+    nativeAudio.command(direction < 0 ? 'skipPrevious' : 'next', '');
+  });
+}
+
 if (mobileApp) {
   document.body.classList.add('android-app');
-  if (platform === 'android' && nativeAudio) {
-    const area = $('.now-playing');
-    area.insertAdjacentHTML('beforeend', `<span class="skip-cue skip-back">${icon('prev')}</span><span class="skip-cue skip-forward">${icon('next')}</span>`);
-    swipePlayer(area, () => Boolean(current), direction => nativeAudio.command(direction < 0 ? 'skipPrevious' : 'next', ''));
-  }
+  bindPlayerSwipes($('.now-playing'));
   swipeToQueue(view, id => { if (getTrack(id)?.source !== 'unmatched') actions['queue-add-track']({ dataset: { id } }); });
 }
 

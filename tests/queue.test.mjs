@@ -46,3 +46,30 @@ test('mini-player skips once per deliberate swipe, ignoring vertical drags, mous
   drag(-90); drag(82, 5); drag(35); drag(80, 110); drag(-80, 0, 'pointercancel'); drag(-80, 0, 'pointerup', 'mouse');
   assert.deepEqual(skips, [-1, 1]);
 });
+
+test('expanded player swipes skip once, suppress a title click and leave likes and reading mode alone', () => {
+  const handlers = {}, skips = [];
+  let reading = false, suppressed = false;
+  const area = {
+    addEventListener(type, handler) { handlers[type] = handler; },
+    setPointerCapture() {}, removeAttribute() {}, dataset:{},
+    classList:{ add() {}, remove() {}, toggle() {} }, style:{ setProperty() {}, removeProperty() {} },
+  };
+  swipePlayer(area, () => !reading, direction => skips.push(direction));
+  function swipe(dx, { like = false, dy = 0, second = false } = {}) {
+    const event = { pointerType:'touch', pointerId:1, isPrimary:true, clientX:150, clientY:160,
+      target:{ closest: selector => like && selector.includes('.stage-like') } };
+    handlers.pointerdown(event);
+    handlers.pointermove({ ...event, clientX:150 + dx });
+    if (second) handlers.pointerdown({ ...event, pointerId:2, isPrimary:false });
+    handlers.pointerup({ ...event, clientX:150 + dx, clientY:160 + dy });
+    handlers.lostpointercapture({ ...event, target:area });
+  }
+  swipe(-100);
+  handlers.click({detail:1, preventDefault() { suppressed = true; }, stopImmediatePropagation() {} });
+  assert.ok(suppressed);
+  swipe(85); swipe(95, {like:true}); swipe(80, {dy:115}); swipe(85, {second:true});
+  reading = true;
+  swipe(-80);
+  assert.deepEqual(skips, [-1,1]);
+});
