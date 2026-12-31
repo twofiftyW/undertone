@@ -1,10 +1,12 @@
+import { resumeSelection } from './resume.js';
+import { historyRows, tasteProfile, mixes } from './discover.js';
 import { rematchTargets, scanRecordings, rematchChanges } from './rematch.js';
 import { desktopListening, pruneStats } from './listening.js';
 import { statsPortraits } from './stats-portraits.js';
 import { listeningView } from './listening-view.js';
 import { playbackIndices, queueMarkup, queueSections } from './queue.js';
 import { preferences, storePreferences, setScale } from './preferences.js';
-import { formatTime, escapeHTML as h, fileMetadata, nextQueueIndex, shuffleQueueKeys, filterPlaylistTracks, removePlaylistEntry, matches, emptyLibrary, rankTracks, sortReleases, sortPlaylists, queueEntries, moveQueueEntry, playableSelection, insertUpNext, listeningArtists } from "./core.js";
+import { formatTime, escapeHTML as h, fileMetadata, nextQueueIndex, shuffleQueueKeys, filterPlaylistTracks, removePlaylistEntry, matches, emptyLibrary, rankTracks, sortReleases, sortPlaylists, queueEntries, moveQueueEntry, playableSelection, insertUpNext } from "./core.js";
 import { searchSources } from './search.js';
 import { isFileDrag, searchTracks } from "./core.js";
 import { nativeRuntime as native, musicRequest, parseSpotifyFile, spotifyJobRequest } from "./runtime.js";
@@ -111,6 +113,7 @@ const discographies = new Map();
 const albumRequests = new Map();
 let searchData = { tracks: [], artists: [], albums: [] };
 let homeData = { sections: [] };
+let rotation = 0;
 let catalogError = "";
 let artistSongLimit = 10;
 let releaseFilter = "all";
@@ -124,6 +127,46 @@ let autoplay = localStorage.getItem('undertone.autoplay') === 'true';
 let radioLoading = false;
 let nextPreload = null;
 let queueSession = '';
+let restoredTime = null, resumeSeek = null;
+let bookmarkId, bookmarkOwner, bookmarkWrite = 0;
+function savePosition(force = false) {
+  if (!current || bookmarkId !== current.id || bookmarkOwner !== library.cloud?.active || !bookmarkOwner ||
+      loading || restoredTime !== null || resumeSeek !== null || (nativeAudio && !force)) return;
+  if (!force && Date.now() - bookmarkWrite < 2000) return;
+  const time = nativeAudio ? lyricsSession.position : audio.currentTime;
+  if (!Number.isFinite(time)) return;
+  bookmarkWrite = Date.now();
+  try {
+    localStorage.setItem('undertone.resume:' + bookmarkOwner, JSON.stringify({ id: current.id,
+      playlistId: current.playlistId, duration: current.duration, time, updated: bookmarkWrite }));
+  } catch { /* Optional, never block playback. */ }
+}
+function restorePlayer() {
+  const owner = library.cloud?.active;
+  if (!owner || current || account.locked) return;
+  let bookmark;
+  try {
+    bookmark = JSON.parse(localStorage.getItem('undertone.resume:' + owner));
+    const background = JSON.parse(nativeAudio?.bookmark?.(owner) || 'null');
+    if (background?.updated > (bookmark?.updated || 0)) bookmark = background;
+  } catch { /* Fall back to the last recent track. */ }
+  const selection = resumeSelection(library, bookmark) || resumeSelection(library);
+  if (!selection) return;
+  queue = queueEntries(selection.tracks, selection.playlistId);
+  queueIndex = selection.index;
+  current = queue[queueIndex];
+  current.duration = selection.duration;
+  queueSession = '';
+  restoredTime = selection.position;
+  bookmarkId = current.id;
+  bookmarkOwner = owner;
+  updatePlayer();
+  updateProgress(restoredTime, current.duration);
+  mediaMetadata();
+}
+window.addEventListener('pagehide', () => savePosition(true));
+window.addEventListener('beforeunload', () => savePosition(true));
+document.addEventListener('visibilitychange', () => { if (document.hidden) savePosition(true); });
 let queueAddMode = false;
 let draggedQueueKey = '';
 let earlier = false, editingQueue = false, queueLimit = 80;
@@ -325,14 +368,19 @@ function skeleton() {
 }
 
 function renderDiscover() {
-  const recent = getTracks(library.recent).slice(0, 6);
+  const recent = library.playlists.filter(p => p.lastPlayedAt > 0 && p.trackIds.length)
+    .sort((a, b) => b.lastPlayedAt - a.lastPlayedAt).slice(0, 6);
   const sections = homeData.sections;
   let content = `<div class="home-heading"><div><h1>${h(tr("Made for you"))}</h1><p>${h(tr("Recommendations from your listening, likes, and followed artists."))}</p></div><button class="secondary-btn" data-action="refresh">${icon("repeat")}${h(tr("Refresh"))}</button></div>`;
-  if (recent.length) content += `<div class="recent-tiles" data-context="recent">${recent.map(t => `<div class="recent-tile"><button class="recent-cover art-placeholder" data-action="play" data-id="${h(t.id)}" aria-label="${h(tr('Play {title}', { title: t.title }))}">${art(t)}</button><div><button class="entity-title" data-action="play" data-id="${h(t.id)}">${h(t.title)}</button><div class="card-artist">${artistLinks(t)}</div></div><button class="icon-btn" data-action="play" data-id="${h(t.id)}" aria-label="${h(tr('Play {title}', { title: t.title }))}">${icon("play")}</button></div>`).join("")}</div>`;
+  if (recent.length) content += `<div class="recent-tiles" aria-label="${h(tr('Recently played playlists'))}">${recent.map(p => `<div class="recent-tile">
+    <button class="recent-cover art-placeholder" data-view="playlist:${h(p.id)}" aria-label="${h(p.name)}">${playlistCover(p.trackIds)}</button>
+    <div><button class="entity-title" data-view="playlist:${h(p.id)}">${h(p.name)}</button><div class="card-artist">${h(countLabel(p.trackIds.length))}</div></div>
+    <button class="icon-btn" data-action="play-playlist" data-id="${h(p.id)}" aria-label="${h(tr('Play {title}', { title: p.name }))}">${icon('play')}</button></div>`).join('')}</div>`;
   if (!sections.length && remoteStatus === "loading") content += `<div class="music-section">${skeleton()}</div>`;
   if (remoteStatus === "error") content += catalogFailure();
   for (const [index, section] of sections.entries()) {
-    const title = section.kind === 'related' ? tr("Related artists") : tr('More from {artist}', { artist: section.artist });
+    const title = section.kind === 'related' ? tr('Related artists') : section.kind === 'new' ? tr('New to you')
+      : section.kind === 'genre' ? tr('More {genre}', { genre: section.genre }) : tr('Your artist mix');
     const body = section.tracks?.length ? `<div class="track-grid">${section.tracks.map(trackCard).join("")}</div>` : `<div class="artist-grid">${(section.artists || []).map(artistCard).join("")}</div>`;
     content += `<section class="music-section" data-context="home:${index}"><div class="section-heading"><h2>${h(title)}</h2></div>${body}</section>`;
   }
@@ -503,8 +551,8 @@ function playlistSearchEmpty(message) {
 
 function renderPlaylistTrackResults(collection, list = collectionTracks()) {
   const term = playlistSearchQueries.get(page) || '';
-  const results = filterPlaylistTracks(collection.trackIds, list, term);
-  if (results.tracks.length) return trackRows(results.tracks, '', results.playlistPositions, results.trackPositions);
+  const results = filterPlaylistTracks(collection?.trackIds || list.map(t => t.id), list, term);
+  if (results.tracks.length) return trackRows(results.tracks, '', collection ? results.playlistPositions : null, results.trackPositions);
   if (term.trim()) return playlistSearchEmpty('No songs match your search.');
   return empty('music', tr('Good playlists start with one song.'), tr('Find a track, open its menu, and add it to this playlist.'), 'discover', tr('Explore music'));
 }
@@ -518,8 +566,8 @@ function renderCollection() {
   const title = downloaded ? tr("Downloads") : liked ? tr("Liked songs") : local ? tr("Your music, here.") : collection.name;
   const list = collectionTracks();
   const subtitle = downloaded ? tr("Saved on this device. Playback uses these files before the internet.") : liked ? tr("All the songs that felt like a yes.") : local ? tr("Imported audio saved on this device.") : tr("A little collection, entirely your own.");
-  const results = collection
-    ? `${renderPlaylistSearch('Search this playlist')}<div id="playlist-search-results">${renderPlaylistTrackResults(collection, list)}</div>`
+  const results = collection || ((liked || downloaded) && list.length > 0)
+    ? `${renderPlaylistSearch(liked ? 'Search liked songs' : downloaded ? 'Search downloads' : 'Search this playlist')}<div id="playlist-search-results">${renderPlaylistTrackResults(collection, list)}</div>`
     : list.length ? trackRows(list)
     : downloaded ? empty("download", tr("Keep your music with you."), tr("Download a song, album, or playlist to play it from this device without streaming."), "discover", tr("Find music"))
     : empty(local ? "folder" : "heart", local ? tr("A home for your own music.") : tr("Your favorites start here."), local ? tr("Import MP3, FLAC, WAV, M4A, or other audio your device supports. Originals stay right where they are.") : tr("Tap the heart on anything you love. We’ll keep it here for you."), local ? "import" : "discover", local ? tr("Import") : tr("Explore music"));
@@ -667,8 +715,8 @@ function updatePlaylistSearch(input) {
 
 function renderSidebar() {
   $("#liked-count").textContent = library.liked.length;
-  $("#playlist-nav").innerHTML = sortPlaylists(library.playlists).map((p) => `<button class="playlist-link ${page === `playlist:${p.id}` ? "active" : ""}" data-view="playlist:${h(p.id)}"><span class="mini-cover">${playlistCover(p.trackIds)}</span>${p.pinnedAt ? icon('pin', 'sidebar-pin') : ''}<span>${h(p.name)}</span></button>`).join("");
-  document.querySelectorAll("[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === page || button.classList.contains("nav-item") && button.dataset.view === "stats" && isStatsPage() || button.dataset.view === "library" && (page === "local" || page.startsWith("playlist:"))));
+  $("#playlist-nav").innerHTML = sortPlaylists(library.playlists).map((p) => `<button title="${h(p.name)}" class="playlist-link ${page === `playlist:${p.id}` ? "active" : ""}" data-view="playlist:${h(p.id)}"><span class="mini-cover">${playlistCover(p.trackIds)}</span>${p.pinnedAt ? icon('pin', 'sidebar-pin') : ''}<span>${h(p.name)}</span></button>`).join("");
+  document.querySelectorAll("[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === page || button.classList.contains("nav-item") && button.dataset.view === "stats" && isStatsPage() || button.dataset.view === "library" && (page === "local" || page === "downloads" || page.startsWith("playlist:"))));
 }
 
 function isStatsPage() { return page === 'stats' || page.startsWith('stats:'); }
@@ -702,7 +750,7 @@ function render() {
 }
 
 function recommendationArtists() {
-  return listeningArtists(getTracks(library.recent), getTracks(library.liked), library.followedArtists);
+  return tasteProfile(library, historyRows(library.cloud?.active, nativeAudio)).seeds;
 }
 
 async function loadCatalog(force = false) {
@@ -770,8 +818,17 @@ async function loadCatalog(force = false) {
       if (ticket !== requestId) return;
       remoteTracks = album.tracks;
     } else if (target === "discover") {
-      const seeds = recommendationArtists();
-      const home = seeds.length ? await musicRequest('home', { artists: seeds, recent: library.recent, force }) : { sections: [] };
+      listening?.flush();
+      const taste = tasteProfile(library, historyRows(library.cloud?.active, nativeAudio));
+      let sections = [];
+      try {
+        if (taste.seeds.length) ({ sections } = await musicRequest('home', {
+          artists: taste.seeds, similar: taste.similar, genres: taste.tags, recent: library.recent, force, mix: true
+        }));
+      } catch (error) {
+        if (!taste.libraryPicks.length) throw error;
+      }
+      const home = mixes(sections, taste, force ? ++rotation : rotation);
       if (ticket !== requestId) return;
       registerCatalog(home);
       homeData = home;
@@ -995,7 +1052,11 @@ function seekPlayback(seconds) {
   const length = nativeAudio ? current.duration : audio.duration || current.duration;
   if (!Number.isFinite(length) || length <= 0) return false;
   const time = Math.min(length, Math.max(0, seconds));
-  if (nativeAudio) nativeAudio.command("seek", String(time));
+  if (restoredTime !== null) {
+    restoredTime = time;
+    try { localStorage.setItem('undertone.resume:' + bookmarkOwner, JSON.stringify({ id: current.id,
+      playlistId: current.playlistId, duration: length, time, updated: Date.now() })); } catch {}
+  } else if (nativeAudio) nativeAudio.command("seek", String(time));
   else { listening.reset(); audio.currentTime = time; }
   updateProgress(time, length);
   return true;
@@ -1021,6 +1082,9 @@ function markPlaylistPlayed(id, time = Date.now()) {
 }
 
 function recordRecent(track, playedAt) {
+  bookmarkId = track.id;
+  bookmarkOwner = library.cloud?.active;
+  bookmarkWrite = 0;
   remember(track);
   markPlaylistPlayed(track.playlistId, playedAt);
   library.recent = [track.id, ...library.recent.filter((id) => id !== track.id)].slice(0, 20);
@@ -1054,7 +1118,7 @@ async function resolvePlaybackSource(track, force = false, offlineOnly = false, 
   return null;
 }
 
-async function playAt(index, list = queue, force = false, playlistId = null) {
+async function playAt(index, list = queue, force = false, playlistId = null, offset = 0) {
   if (!list[index]) return;
   const ticket = ++playTicket;
   const existingQueue = list === queue;
@@ -1084,6 +1148,8 @@ async function playAt(index, list = queue, force = false, playlistId = null) {
   index = selected.index;
   if (!list.length) { toast(tr("These songs do not have playable recordings yet.")); return; }
   if (index < 0) index = 0;
+  bookmarkId = null;
+  restoredTime = resumeSeek = null;
   queue = queueEntries(existingQueue ? list : list.map(({ queueKey, manuallyQueued, ...track }) => track), playlistId);
   queueIndex = index;
   current = queue[index];
@@ -1099,7 +1165,7 @@ async function playAt(index, list = queue, force = false, playlistId = null) {
     audio.load();
   }
   updatePlayer();
-  updateProgress(0, current.duration);
+  updateProgress(offset, current.duration);
   if (nativeAudio) {
     let serverResult;
     if (current.source === 'monochrome' && !library.downloads[current.id]?.nativePath) {
@@ -1115,7 +1181,7 @@ async function playAt(index, list = queue, force = false, playlistId = null) {
       }
       if (ticket !== playTicket) return;
     }
-    nativeAudio.loadQueue(JSON.stringify({ serverResult, statsOwner: library.cloud?.active, bands: eq.values, tracks: androidQueue(), index, session: queueSession, language: appLanguage(), shuffle, repeat, volume: audio.muted ? 0 : Number($("#volume").value) / 100 }));
+    nativeAudio.loadQueue(JSON.stringify({ serverResult, resumeMs: Math.round(offset * 1000), statsOwner: library.cloud?.active, bands: eq.values, tracks: androidQueue(), index, session: queueSession, language: appLanguage(), shuffle, repeat, volume: audio.muted ? 0 : Number($("#volume").value) / 100 }));
     return;
   }
   try {
@@ -1129,6 +1195,7 @@ async function playAt(index, list = queue, force = false, playlistId = null) {
     }
     if (objectURL) URL.revokeObjectURL(objectURL);
     objectURL = source.objectURL;
+    if (offset > 0) resumeSeek = offset;
     if (!bufferedSource) audio.setSource(source.url, recording.queueKey);
     mediaMetadata();
     try {
@@ -1171,6 +1238,7 @@ function playbackErrorMessage(error) {
 
 async function togglePlayback() {
   if (!current) return;
+  if (restoredTime !== null) return playAt(queueIndex, queue, false, current.playlistId, restoredTime);
   if (nativeAudio) {
     const state = JSON.parse(nativeAudio.state());
     if (state.index < 0 || state.session !== queueSession || state.error) await playAt(queueIndex, queue, !!state.error);
@@ -1198,7 +1266,7 @@ async function togglePlayback() {
 
 async function step(direction, ended = false) {
   if (!current) return;
-  if (nativeAudio) { nativeAudio.command(direction > 0 ? "next" : "previous", ""); return; }
+  if (nativeAudio && restoredTime === null) { nativeAudio.command(direction > 0 ? "next" : "previous", ""); return; }
   if (direction < 0 && audio.currentTime > 3) { audio.currentTime = 0; return; }
   const index = nextQueueIndex(queue, queueIndex, shuffle && shuffleOrder, { direction, repeat, ended });
   if (index >= 0) return playAt(index);
@@ -1463,7 +1531,7 @@ async function addTrackToPlaylist(playlistId, trackId) {
 
 function about() {
   const version = updates?.version || "0.2.2 Beta";
-  openDialog(`${settingsHeader('about')}<div class="about-brand"><img data-app-icon src="${appIconPath()}" width="44" height="44" alt=""><h2>undertone.</h2></div><div class="about-list"><div><strong>${h(tr("Music, with less noise."))}</strong>${h(tr("No app account, ads, or subscription."))}</div><div><strong>${h(tr("Search Monochrome."))}</strong>${h(tr("Songs, artists, albums, and release tracks come from its public Tracks catalog."))}</div><div><strong>${h(tr("Artist mixes."))}</strong>${h(tr("Your listening and likes choose an artist, then mix more of their catalog. This source doesn’t currently provide similar-artist recommendations."))}</div><div><strong>${h(tr("Sound that follows your computer."))}</strong>${h(tr("Undertone has its own volume channel and uses your system’s default output."))}</div><div><strong>${h(tr("Listen offline."))}</strong>${h(tr("Download songs, albums, or playlists. Saved audio is used before an internet stream."))}</div><div><strong>${h(tr("Bring your Spotify library."))}</strong>${h(tr("Import playlists and Liked Songs from account-data JSON/ZIP files or playlist CSVs. Unmatched songs stay visible for review."))}</div><div><strong>${h(tr("Your collection stays yours."))}</strong>${h(tr("Imported files, downloads, and your library stay on this device. Connect your phone and PC to copy them over Wi-Fi."))}</div><div><strong>${h(tr("A few shortcuts."))}</strong>${h(tr("Space to play or pause. / to search. M to mute."))}</div></div><p class="about-version">Undertone ${h(version)} · ${platform === "ios" ? "iOS" : nativeAudio ? "Android" : platform === "windows" ? "Windows" : "Linux"}</p>`, 'settings-about');
+  openDialog(`${settingsHeader('about')}<div class="about-brand"><img data-app-icon src="${appIconPath()}" width="44" height="44" alt=""><h2>undertone.</h2></div><div class="about-list"><div><strong>${h(tr("Music, with less noise."))}</strong>${h(tr("No app account, ads, or subscription."))}</div><div><strong>${h(tr("Search Monochrome."))}</strong>${h(tr("Songs, artists, albums, and release tracks come from its public Tracks catalog."))}</div><div><strong>${h(tr("Artist mixes."))}</strong>${h(tr("Listening time, genres, likes and playlists shape your mixes. Discover also explores collaborators and related artists."))}</div><div><strong>${h(tr("Sound that follows your computer."))}</strong>${h(tr("Undertone has its own volume channel and uses your system’s default output."))}</div><div><strong>${h(tr("Listen offline."))}</strong>${h(tr("Download songs, albums, or playlists. Saved audio is used before an internet stream."))}</div><div><strong>${h(tr("Bring your Spotify library."))}</strong>${h(tr("Import playlists and Liked Songs from account-data JSON/ZIP files or playlist CSVs. Unmatched songs stay visible for review."))}</div><div><strong>${h(tr("Your collection stays yours."))}</strong>${h(tr("Imported files, downloads, and your library stay on this device. Connect your phone and PC to copy them over Wi-Fi."))}</div><div><strong>${h(tr("A few shortcuts."))}</strong>${h(tr("Space to play or pause. / to search. M to mute."))}</div></div><p class="about-version">Undertone ${h(version)} · ${platform === "ios" ? "iOS" : nativeAudio ? "Android" : platform === "windows" ? "Windows" : "Linux"}</p>`, 'settings-about');
 }
 
 async function metadata(file) {
@@ -1600,7 +1668,6 @@ function playbackContext(button) {
   const albumId = button.dataset.albumId;
   if (albumId && albums.get(albumId)?.tracks) return albums.get(albumId).tracks;
   const context = button.closest("[data-context]")?.dataset.context;
-  if (context === "recent") return getTracks(library.recent);
   if (context === "quick-search") return remoteTracks;
   if (context === "local-search") return getTracks(library.imports).filter(t => matches(t, query));
   if (context?.startsWith("home:")) return homeData.sections[Number(context.slice(5))]?.tracks || [];
@@ -1993,6 +2060,7 @@ async function startSpotifyImport() {
     if (prepared.liked.size) library.liked = [...new Set([...library.liked, ...prepared.liked])];
     for (const playlist of library.playlists) {
       if (prepared.reused.has(playlist.id)) playlist.spotifyImportKey = prepared.reused.get(playlist.id);
+      if (prepared.repairedNames.has(playlist.id)) playlist.name = prepared.repairedNames.get(playlist.id);
     }
     if (prepared.playlists.length) library.playlists = [...prepared.playlists.reverse(), ...library.playlists];
     await saveLibrary();
@@ -2023,7 +2091,7 @@ function useSpotifyRecordings(candidates, options) {
   }
   // The full rematch render respects collection-specific replacements.
   if (options?.rematch) return replacements;
-  if (playlist() && playlistSearchQueries.get(page)?.trim()) {
+  if ($('#playlist-search-results') && playlistSearchQueries.get(page)?.trim()) {
     refreshPlaylistSearchResults();
     return replacements;
   }
@@ -2312,7 +2380,11 @@ const updates = deviceStorage ? appUpdates({ platform, native, dialog, openDialo
   settingsHeader: () => settingsHeader('updates'), toast, flush: () => saveChain }) : null;
 
 function preferencesChanged() {
+  const previous = library.preferences;
   library.preferences = preferences();
+  if (storageReady && JSON.stringify(previous?.eqPresets) !== JSON.stringify(library.preferences.eqPresets)) {
+    saveLibrary({ cloud: false }).catch(() => {});
+  }
   account.changed();
 }
 window.addEventListener('preferences-changed', preferencesChanged);
@@ -2348,6 +2420,7 @@ const account = accountSettings({
   readLibrary: () => library, persist: () => saveLibrary({ cloud: false }),
   onAccountPlayback: setAccountServer,
   onLock: () => {
+    restoredTime = resumeSeek = bookmarkOwner = bookmarkId = null;
     cancelRematch();
     ++playTicket;
     clearPreload();
@@ -2359,6 +2432,7 @@ const account = accountSettings({
     queue = [];
     queueIndex = -1;
     navigationHistory = [];
+    homeData = { sections: [] };
     spotifyState = null;
     resolvedSpotifyTracks.clear();
     recordingLookups.clear();
@@ -2373,6 +2447,7 @@ const account = accountSettings({
   onLibraryChange: () => {
     refreshPreferences();
     Object.values(library.tracks).forEach(track => tracks.set(track.id, track));
+    if (!account.locked) restorePlayer();
     library.followedArtists.forEach(artist => artists.set(artist.id, artist));
     if (page === 'discover') loadCatalog(); else render();
     updatePlayer();
@@ -2507,6 +2582,10 @@ const actions = {
   retry: () => loadCatalog(true),
   refresh: () => loadCatalog(true),
   play: playSelection,
+  'play-playlist': button => {
+    const list = library.playlists.find(p => p.id === button.dataset.id);
+    if (list) return playAt(0, getTracks(list.trackIds), false, list.id);
+  },
   "play-all": () => playAt(0, collectionTracks(), false, collectionId()),
   "shuffle-all": () => { shuffle = true; updateModes(); const list = collectionTracks(); playAt(Math.floor(Math.random() * list.length), list, false, collectionId()); },
   "play-discovery": () => { if (remoteTracks.length && remoteStatus === "ready") playAt(0, remoteTracks); else toast(remoteStatus === "loading" ? tr("Finding some music for you…") : tr("Try refreshing discovery, or import your own music.")); },
@@ -2817,9 +2896,21 @@ function refreshStats() {
 setInterval(refreshStats, 15000);
 document.addEventListener('visibilitychange', refreshStats);
 audio.addEventListener("play", () => { playing = true; updatePlayIcons(); });
-audio.addEventListener("pause", () => { playing = false; updatePlayIcons(); });
-audio.addEventListener("loadedmetadata", () => { if (current && Number.isFinite(audio.duration)) current.duration = audio.duration; updateProgress(); });
-audio.addEventListener("timeupdate", () => { updateProgress(); primeNextTrack(); });
+audio.addEventListener("pause", () => { savePosition(true); playing = false; updatePlayIcons(); });
+audio.addEventListener('loadedmetadata', () => {
+  if (!current || restoredTime !== null || audio.entry !== current.queueKey) return;
+  if (Number.isFinite(audio.duration)) current.duration = audio.duration;
+  if (resumeSeek !== null) {
+    const offset = resumeSeek;
+    resumeSeek = null;
+    if (!current.duration || offset < current.duration) audio.currentTime = offset;
+  }
+  updateProgress();
+});
+audio.addEventListener('timeupdate', () => {
+  if (restoredTime !== null || resumeSeek !== null) return;
+  updateProgress(); savePosition(); primeNextTrack();
+});
 audio.addEventListener("ended", () => step(1, true));
 window.addEventListener('offline', clearPreload);
 audio.addEventListener('trackchange', event => {
@@ -2908,7 +2999,7 @@ if ("mediaSession" in navigator && !nativeAudio) {
 if (nativeAudio) {
   let lastSnapshot;
   setInterval(() => {
-    if (document.hidden || !queue.length) return;
+    if (document.hidden || !queue.length || restoredTime !== null) return;
     try {
       const snapshot = nativeAudio.state();
       if (snapshot === lastSnapshot) return;
@@ -2976,7 +3067,8 @@ if (spotifyJob && storageReady) {
 if (nativeAudio && !account.locked) {
   try {
     const restored = JSON.parse(nativeAudio.queue());
-    if (Array.isArray(restored.tracks) && restored.tracks.length) {
+    if (restored.owner === library.cloud?.active && Array.isArray(restored.tracks) && restored.tracks.length) {
+      restoredTime = null;
       queue = queueEntries(restored.tracks);
       queueSession = restored.session || '';
       queue.forEach((track) => tracks.set(track.id, track));
@@ -2986,6 +3078,7 @@ if (nativeAudio && !account.locked) {
     }
   } catch (error) { console.error(error); }
 }
+if (storageReady) restorePlayer();
 translateStatic(document);
 updateModes();
 updateVolume();

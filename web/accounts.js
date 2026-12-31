@@ -449,8 +449,20 @@ spellcheck="false" autocomplete="off" data-account-code>`;
       session = value;
       signedInOnLoad = true;
     }
-    readLibrary().preferences = preferences();
-    await activate(session?.user.id || '');
+    const library = readLibrary();
+    const device = preferences();
+    const owner = session?.user.id;
+    // WebView storage may be missing even though this account has a saved
+    // library. Absence isn't a delete: only an explicit [] clears the curves.
+    const restore = owner && owner === library.cloud?.active && device.eqPresets === undefined
+      ? library.preferences?.eqPresets ?? library.cloud.accounts[owner]?.base?.preferences?.eqPresets : undefined;
+    if (restore) {
+      device.eqPresets = restore;
+      device.eq ??= library.preferences?.eq ?? library.cloud.accounts[owner]?.base?.preferences?.eq;
+    }
+    library.preferences = device;
+    await activate(owner || '');
+    if (restore) onLibraryChange();
     storageReady = true;
     gate();
     const check = () => {

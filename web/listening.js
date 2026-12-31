@@ -74,7 +74,7 @@ export function desktopListening(storage) {
     const id = 'song:' + track.id;
     const primary = track.artists?.[0];
     data[id] = { day, ms: (data[id]?.ms || 0) + ms, id: track.id, title: track.title, artist: track.artist,
-      primary: primary?.name, artistId: /^mono:artist:[0-9]{17,20}$/.test(primary?.id) ? primary.id : '',
+      genre: track.genre || track.importRecord?.genre || '', primary: primary?.name, artistId: /^mono:artist:[0-9]{17,20}$/.test(primary?.id) ? primary.id : '',
       portrait: image(primary?.artwork), artwork: image(track.artwork) };
     try { storage.setItem(key, JSON.stringify(data)); } catch { /* Do not interrupt playback on quota errors. */ }
   }

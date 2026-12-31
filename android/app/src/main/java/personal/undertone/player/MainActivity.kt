@@ -394,5 +394,7 @@ class PlaybackBridge(private val context: Context) {
     @JavascriptInterface fun listeningStats(owner: String): String = ListeningStats.read(context, owner)
     @JavascriptInterface fun state(): String = PlaybackService.snapshot
     @JavascriptInterface fun shuffleOrder(): String = org.json.JSONArray(PlaybackService.shuffleKeys).toString()
+    @JavascriptInterface fun bookmark(owner: String): String =
+        context.getSharedPreferences("last-played", Context.MODE_PRIVATE).getString(owner, "").orEmpty()
     @JavascriptInterface fun queue(): String = PlaybackService.queueSnapshot
 }

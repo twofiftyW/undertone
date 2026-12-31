@@ -69,10 +69,10 @@ export function equalizer(apply) {
     paint(root);
     clearTimeout(timer);
     localStorage.setItem('undertone.eq', JSON.stringify({ enabled, custom, name, selected }));
-    timer = setTimeout(() => {
-      window.dispatchEvent(new Event('preferences-changed'));
-      apply(enabled ? bands() : null);
-    }, live ? 42 : 0);
+    // Record the account edit before a pending sync, close or suspend can
+    // replace this editor. Only the audio output needs slider debouncing.
+    window.dispatchEvent(new Event('preferences-changed'));
+    timer = setTimeout(() => apply(enabled ? bands() : null), live ? 42 : 0);
   }
   function mount(root) {
     root.innerHTML = `<div class="eq-head"><b>${tr('Equalizer')}</b><button type="button" class="eq-reset">${tr('Reset')}</button>

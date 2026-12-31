@@ -256,7 +256,7 @@ def personalized_home(args, force):
 
     def lookup(seed):
         try:
-            return cached('home-artist-v1', seed, lambda: monochrome.home_artist(seed), 3600, force)
+            return cached('home-artist-v2', seed, lambda: monochrome.home_artist(seed), 3600, force)
         except ValueError as error:
             return error
 
@@ -264,6 +264,45 @@ def personalized_home(args, force):
         profiles = list(pool.map(lookup, seeds))
     if all(isinstance(profile, ValueError) for profile in profiles):
         raise profiles[0]
+    if args.get('mix'):
+        # Related lists can be empty. Collaborators and artists from the same
+        # playlists are a stronger signal than a title search for a genre.
+        names = {seed['name'].casefold() for seed in seeds}
+        candidates = []
+
+        def suggest(credit):
+            if not isinstance(credit, dict) or not isinstance(credit.get('name'), str):
+                return
+            name = credit['name'].strip()[:160]
+            if not name or name.casefold() in names:
+                return
+            names.add(name.casefold())
+            ident = str(credit.get('id') or '')
+            candidates.append({'name': name, 'id': ident if re.fullmatch(r'mono:artist:\d{17,20}', ident) else ''})
+
+        for profile in profiles:
+            if isinstance(profile, ValueError):
+                continue
+            for artist in (profile.get('related') or [])[:1]:
+                suggest(artist)
+            for track in profile['tracks']:
+                guests = [a for a in track.get('artists', []) if a.get('name', '').casefold() not in names]
+                if guests:
+                    suggest(guests[0])
+                    break
+        if isinstance(args.get('similar'), list):
+            for artist in args['similar'][:2]:
+                suggest(artist)
+        if candidates:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                profiles.extend(pool.map(lookup, candidates[:4]))
+    genres = args.get('genres')
+    tags = [g.casefold() for g in genres[:3] if isinstance(g, str)] if isinstance(genres, list) else []
+
+    def relevance(track):
+        labels = {g.strip().casefold() for g in re.split('[,;|]', track.get('genre') or '')}
+        return next((i for i, g in enumerate(tags) if g in labels), len(tags))
+
     recent = args.get('recent') or []
     seen = {track for track in recent[:20] if isinstance(track, str)} if isinstance(recent, list) else set()
     sections = []
@@ -271,7 +310,11 @@ def personalized_home(args, force):
     for profile in profiles:
         if isinstance(profile, ValueError):
             continue
-        songs = [track for track in profile['tracks'] if track['id'] not in seen][:12]
+        songs = [track if track.get('genre') or not profile.get('genre') else dict(track, genre=profile['genre'])
+                 for track in profile['tracks'] if track['id'] not in seen]
+        if tags:
+            songs.sort(key=relevance)
+        songs = songs[:48 if args.get('mix') else 12]
         if songs:
             seen.update(track['id'] for track in songs)
             sections.append({'artist': profile['name'], 'tracks': songs})

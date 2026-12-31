@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
-from spotify_import import collection, MAX_FILE, MAX_TRACKS
+from spotify_import import collection, file_labels, MAX_FILE, MAX_TRACKS
 
 LINK_ERROR = 'Use a public Yandex Music playlist link or choose an export file.'
 FILE_ERROR = 'No songs found. Choose a Yandex Music JSON, CSV or Artist – Title text file.'
@@ -89,7 +89,11 @@ def parse(path, filename):
     try:
         text = path.read_text(encoding='utf-8-sig')
         if filename.suffix.lower() == '.json':
-            return from_json(json.loads(text), filename.stem)
+            raw = json.loads(text)
+            result = from_json(raw, filename.stem)
+            if isinstance(raw, list) or isinstance(raw, dict) and not any(k in raw for k in ('title', 'name', 'playlists')):
+                file_labels(result['collections'], filename.stem)
+            return result
         if filename.suffix.lower() == '.csv':
             header = text.partition('\n')[0]
             rows = csv.DictReader(io.StringIO(text), delimiter=max(',;\t', key=header.count))
@@ -104,6 +108,8 @@ def parse(path, filename):
             if len(tracks) >= MAX_TRACKS:
                 raise ValueError('Import up to 20,000 songs at a time. Split this export into smaller files.')
             tracks.append(row)
-        return from_json(tracks, filename.stem)
+        result = from_json(tracks, filename.stem)
+        file_labels(result['collections'], filename.stem)
+        return result
     except (UnicodeError, json.JSONDecodeError, csv.Error) as error:
         raise ValueError(FILE_ERROR) from error

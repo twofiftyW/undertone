@@ -53,7 +53,11 @@ def recording_fields(fields):
         duration = 0
     external = fields.get('externalids') if isinstance(fields.get('externalids'), dict) else {}
     isrc = str(fields.get('isrc') or external.get('isrc') or '')
-    return {'title': title.strip()[:500], 'artist': str(credits).strip()[:500], 'album': str(album).strip()[:500], 'uri': uri, 'duration': max(0, round(duration)), 'isrc': isrc[:30]}
+    genre = fields.get('genre') or fields.get('genres')
+    if isinstance(genre, list):
+        genre = ', '.join(g for g in genre if isinstance(g, str))
+    return {**({'genre': genre.strip()[:160]} if isinstance(genre, str) and genre.strip() else {}),
+            'title': title.strip()[:500], 'artist': str(credits).strip()[:500], 'album': str(album).strip()[:500], 'uri': uri, 'duration': max(0, round(duration)), 'isrc': isrc[:30]}
 
 
 def collection(name, rows, kind='playlist', *, remaining=MAX_TRACKS, **extras):
@@ -80,6 +84,17 @@ def collection(name, rows, kind='playlist', *, remaining=MAX_TRACKS, **extras):
     return {'name': str(name or 'Spotify playlist')[:160], 'kind': kind, 'tracks': tracks, 'ignored': ignored, **extras}
 
 
+def file_labels(entries, label):
+    # Export tools often sanitize filenames. Keep the original label for
+    # re-import fingerprints, and leave explicitly supplied titles alone.
+    if '_' in label:
+        for entry in entries:
+            if entry['name'] == label[:160] and entry['kind'] == 'playlist':
+                entry['fileLabel'] = entry['name']
+                entry['name'] = re.sub(r'_+', ' ', entry['name']).strip() or entry['name']
+    return entries
+
+
 def parse_file(stream, filename, remaining):
     label = Path(filename).stem
     inferred_kind = 'liked' if any(word in key(label) for word in ['liked', 'yourlibrary', 'savedsongs', 'savedtracks']) else 'playlist'
@@ -93,7 +108,7 @@ def parse_file(stream, filename, remaining):
                 dialect = csv.excel
             text.seek(0)
             entry = collection(label, csv.DictReader(text, dialect=dialect), inferred_kind, remaining=remaining)
-            return [entry] if entry else []
+            return file_labels([entry], label) if entry else []
         raw = json.load(text)
     result = []
     if isinstance(raw, dict) and isinstance(raw.get('playlists'), list):
@@ -112,6 +127,8 @@ def parse_file(stream, filename, remaining):
         entry = collection('Liked Songs' if inferred_kind == 'liked' else label, raw, inferred_kind, remaining=remaining)
         if entry:
             result.append(entry)
+    if isinstance(raw, list) or isinstance(raw, dict) and not raw.get('name') and 'playlists' not in raw:
+        return file_labels(result, label)
     return result
 
 

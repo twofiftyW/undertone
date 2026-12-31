@@ -96,6 +96,7 @@ export async function prepareSpotifyCollections(library, selected, targetPlaylis
   const playlists = [];
   const previous = library.playlists.filter(playlist => ['Spotify', 'Yandex Music'].includes(playlist.importedFrom));
   const reused = new Map();
+  const repairedNames = new Map();
   const additions = new Map();
   for (const item of selected) {
     const provider = item.provider === 'Yandex Music' ? 'Yandex Music' : 'Spotify';
@@ -126,7 +127,7 @@ export async function prepareSpotifyCollections(library, selected, targetPlaylis
       if (offset + chunk.length < item.tracks.length) await new Promise(resolve => setTimeout(resolve, 0));
     }
     if (!targetPlaylistId && item.kind === 'liked') continue;
-    const keyBytes = new TextEncoder().encode(JSON.stringify([item.sourceUrl || (provider === 'Spotify' ? '' : provider), item.name, sourceIds]));
+    const keyBytes = new TextEncoder().encode(JSON.stringify([item.sourceUrl || (provider === 'Spotify' ? '' : provider), item.fileLabel || item.name, sourceIds]));
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', keyBytes));
     const importKey = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
     if (targetPlaylistId) {
@@ -137,11 +138,13 @@ export async function prepareSpotifyCollections(library, selected, targetPlaylis
     // from Spotify, including every duplicate, and consume each playlist once.
     const existing = previous.find(playlist => playlist.importedFrom === provider && !reused.has(playlist.id) &&
       (playlist.spotifyImportKey ? playlist.spotifyImportKey === importKey :
-        playlist.name === item.name && playlist.trackIds.length === ids.length && ids.every((id, i) => id === playlist.trackIds[i])));
-    if (existing) reused.set(existing.id, importKey);
-    else playlists.push({ id: crypto.randomUUID(), name: item.name, trackIds: ids, importedFrom: provider, spotifyImportKey: importKey, importedAt: Date.now() });
+        (playlist.name === item.name || playlist.name === item.fileLabel) && playlist.trackIds.length === ids.length && ids.every((id, i) => id === playlist.trackIds[i])));
+    if (existing) {
+      reused.set(existing.id, importKey);
+      if (item.fileLabel && existing.name === item.fileLabel) repairedNames.set(existing.id, item.name);
+    } else playlists.push({ id: crypto.randomUUID(), name: item.name, trackIds: ids, importedFrom: provider, spotifyImportKey: importKey, importedAt: Date.now() });
   }
-  return { placeholders, liked, playlists, reused, additions };
+  return { placeholders, liked, playlists, reused, additions, repairedNames };
 }
 
 // Track whole exports by their original ordered Spotify IDs, even after matching
