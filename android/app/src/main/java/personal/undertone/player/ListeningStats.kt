@@ -64,6 +64,7 @@ internal class ListeningStats(context: Context) {
         val primary = track.optJSONArray("artists")?.optJSONObject(0)
         metadata = JSONObject().put("id", song).put("title", track.optString("title").take(300))
             .put("artist", track.optString("artist").take(300))
+            .put("genre", track.optString("genre").take(160))
             .put("primary", primary?.optString("name").orEmpty().take(300))
             .put("artistId", primary?.optString("id")?.takeIf { artistId.matches(it) }.orEmpty())
             .put("portrait", image(primary?.optString("artwork").orEmpty()))

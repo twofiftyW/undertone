@@ -116,6 +116,7 @@ def songs(config, query):
         yield dict(id='navidrome:' + ident, source='navidrome', kind='song', remoteId=ident,
                    title=row['title'], artist=artist, artists=[dict(id='', name=artist)],
                    album=dict(id='', title=row.get('album') or ''), artwork='',
+                   genre=str(row.get('genre') or '')[:160],
                    coverId=cover_id if COVER_ID.fullmatch(cover_id) else '',
                    explicit=row.get('explicitStatus') == 'explicit',
                    duration=int(row.get('duration') or 0), isrc=isrc[0] if isinstance(isrc, list) else isrc)

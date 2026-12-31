@@ -93,7 +93,7 @@ class PlaybackService : Service() {
     }
 
     // The same load can move from the queue to the foreground while it is still resolving or buffering.
-    private class TrackLoad(val key: String, val buffered: Boolean = false) {
+    private class TrackLoad(val key: String, val buffered: Boolean = false, val resumeMs: Long = 0) {
         var media: MediaPlayer? = null
         var streaming = false
         var ready = false
@@ -118,6 +118,9 @@ class PlaybackService : Service() {
     private val meter = WaveMeter()
     private val stats by lazy { ListeningStats(applicationContext) }
     private var statsOwner = ""
+    private var lastSave = 0L
+    private var savedPosition = -1L
+    private var savedSerial = -1L
     private var meterVisible = false
     private var error = ""
     private var resumeAfterFocus = false
@@ -207,7 +210,7 @@ class PlaybackService : Service() {
                             cover = null
                             startForeground(NOTIFICATION, notification())
                             // Only the initial selection has already tried the optional server.
-                            loadTrack(serverResult = if (payload.has("serverResult")) payload.optString("serverResult") else null)
+                            loadTrack(resumeMs = payload.optLong("resumeMs", 0), serverResult = if (payload.has("serverResult")) payload.optString("serverResult") else null)
                         } else if (payload.optString("session", "") == sessionId) {
                             val activeKey = trackKey(index)
                             tracks = incoming
@@ -257,11 +260,11 @@ class PlaybackService : Service() {
         return listOf("audio", "downloads").any { file.canonicalPath.startsWith(File(filesDir, it).canonicalPath + File.separator) } && file.isFile
     }
 
-    private fun loadTrack(autoplay: Boolean = true, serverResult: String? = null) {
+    private fun loadTrack(autoplay: Boolean = true, serverResult: String? = null, resumeMs: Long = 0) {
         if (index < 0 || index >= tracks.length()) return
         clearNext()
         player?.release()
-        val load = TrackLoad(trackKey(index))
+        val load = TrackLoad(trackKey(index), resumeMs = resumeMs)
         activeLoad = load
         beginTrack(autoplay)
         resolveTrack(load, tracks.getJSONObject(index), serverResult = serverResult)
@@ -331,6 +334,7 @@ class PlaybackService : Service() {
             applyVolume()
             if (load === activeLoad) {
                 equalizer.apply(media.audioSessionId, bands)
+                if (load.resumeMs > 0 && load.resumeMs < media.duration) media.seekTo(load.resumeMs, MediaPlayer.SEEK_CLOSEST)
                 if (wantsPlay) play() else refresh()
             } else {
                 // The completion listener can start this same player if Android cannot link the pair.
@@ -413,7 +417,7 @@ class PlaybackService : Service() {
 
     private fun trackKey(position: Int): String = tracks.optJSONObject(position)?.let { it.optString("queueKey", it.optString("id", "")) } ?: ""
 
-    private fun publishQueue() { published = JSONObject().put("tracks", tracks).put("index", index).put("session", sessionId) }
+    private fun publishQueue() { published = JSONObject().put("owner", statsOwner).put("tracks", tracks).put("index", index).put("session", sessionId) }
 
     private fun metadata() {
         val track = tracks.optJSONObject(index) ?: return
@@ -550,6 +554,17 @@ class PlaybackService : Service() {
         val pos = position()
         val length = duration()
         stats.sample(playing, pos, sampledAt)
+        // WebView timers stop when the screen locks. Remember IDs, not stream URLs.
+        if (prepared && playedAt > 0 && statsOwner.isNotEmpty() &&
+            (savedSerial != serial.toLong() || savedPosition != pos && (!playing || sampledAt - lastSave >= 2000))) {
+            val track = tracks.getJSONObject(index)
+            val mark = JSONObject().put("id", track.optString("id")).put("playlistId", track.opt("playlistId"))
+                .put("time", pos / 1000.0).put("duration", length / 1000.0).put("updated", sampledAt)
+            getSharedPreferences("last-played", MODE_PRIVATE).edit().putString(statsOwner, mark.toString()).apply()
+            savedPosition = pos
+            savedSerial = serial.toLong()
+            lastSave = sampledAt
+        }
         prepareNext(playing, pos, length)
         val upcoming = nextLoad?.takeUnless { it.failed }
         val level = if (meterVisible && playing) meter.sample(this, player!!.audioSessionId) else 0.0

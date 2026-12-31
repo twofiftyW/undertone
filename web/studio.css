@@ -395,3 +395,21 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
   .record-disc.spinning span { animation-play-state:running }
 }
 @keyframes record-spin { to { transform:rotate(360deg) } }
+
+/* The main document scrolls, independently of the playlist rail. */
+.topbar {
+  position:sticky; top:0; z-index:15;
+  background:var(--bg); box-shadow:0 1px var(--line);
+}
+:root.glass .topbar {
+  background:var(--tint),color-mix(in srgb,var(--bg) 88%,transparent);
+  backdrop-filter:blur(22px); -webkit-backdrop-filter:blur(22px);
+}
+.playlist-nav { flex:1 1 auto; min-height:0; scrollbar-width:thin; }
+.playlist-link { padding:7px 8px; gap:8px; }
+.playlist-link .mini-cover, .recent-tile .recent-cover { flex-shrink:0; }
+.playlist-link span:last-child { white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.recent-tile .entity-title { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (max-height:750px) {
+  .sidebar .main-nav { gap:2px; }
+}

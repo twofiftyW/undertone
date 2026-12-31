@@ -82,7 +82,15 @@ def release(item, fallback=None):
         return None
     credits = people(item, fallback)
     kind = str(item.get('releaseType') or 'ALBUM').upper()
-    return {'id': 'mono:album:' + ident, 'title': str(item.get('title') or 'Untitled'), 'artists': credits, 'artist': ', '.join(a['name'] for a in credits), 'artwork': item.get('artwork') or '', 'coverTracks': [{'title': str(t.get('title') or ''), 'artwork': t.get('artwork') or ''} for t in item.get('tracks', [])[:4]], 'releaseDate': item.get('releaseDate') or '', 'year': str(item.get('releaseDate') or '')[:4], 'type': {'SINGLE': 'Single', 'EP': 'EP', 'ALBUM': 'Album'}.get(kind, 'Album'), 'explicit': bool(item.get('explicit'))}
+    return {'id': 'mono:album:' + ident, 'genre': genre_label(item), 'title': str(item.get('title') or 'Untitled'), 'artists': credits, 'artist': ', '.join(a['name'] for a in credits), 'artwork': item.get('artwork') or '', 'coverTracks': [{'title': str(t.get('title') or ''), 'artwork': t.get('artwork') or ''} for t in item.get('tracks', [])[:4]], 'releaseDate': item.get('releaseDate') or '', 'year': str(item.get('releaseDate') or '')[:4], 'type': {'SINGLE': 'Single', 'EP': 'EP', 'ALBUM': 'Album'}.get(kind, 'Album'), 'explicit': bool(item.get('explicit'))}
+
+
+def genre_label(item):
+    values = item.get('genres') or item.get('genre') or []
+    if not isinstance(values, list):
+        values = [values]
+    names = [v.get('name') if isinstance(v, dict) else v for v in values]
+    return ', '.join(name.strip() for name in names if isinstance(name, str) and name.strip())[:160]
 
 
 def track(item, fallback=None, album=None):
@@ -102,7 +110,7 @@ def track(item, fallback=None, album=None):
         'duration': round(duration / 1000 if duration > 1000 else duration),
         'album': {'id': album_data.get('id') or '', 'title': album_data.get('title') or ''},
         'explicit': bool(item.get('explicit')), 'isrc': str(item.get('isrc') or ''),
-        'year': str(item.get('releaseDate') or '')[:4], 'genre': '',
+        'year': str(item.get('releaseDate') or '')[:4], 'genre': genre_label(item) or (album or {}).get('genre', ''),
     }
 
 
@@ -136,7 +144,7 @@ def artist(ident, extended=True):
         if album:
             songs.extend(track(t, credits, album) for t in r.get('tracks', []))
     related = unique(artist_card(a) for a in [*raw.get('relatedArtists', []), *raw.get('similarArtists', [])])
-    return {**profile, 'description': str(raw.get('biography') or raw.get('bio') or ''), 'monthlyListeners': '', 'subscribers': '', 'tracks': unique(songs), 'albums': [r for r in releases if r['type'] == 'Album'], 'singles': [r for r in releases if r['type'] != 'Album'], 'related': related}
+    return {**profile, 'genre': genre_label(raw), 'description': str(raw.get('biography') or raw.get('bio') or ''), 'monthlyListeners': '', 'subscribers': '', 'tracks': unique(songs), 'albums': [r for r in releases if r['type'] == 'Album'], 'singles': [r for r in releases if r['type'] != 'Album'], 'related': related}
 
 
 def album(ident):

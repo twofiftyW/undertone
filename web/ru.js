@@ -1,4 +1,11 @@
 export const russian = {
+  "Listening time, genres, likes and playlists shape your mixes. Discover also explores collaborators and related artists.": "Миксы учитывают время прослушивания, жанры, любимые треки и плейлисты. На главной также появляются соавторы и похожие исполнители.",
+  "Search liked songs": "Поиск в любимых треках",
+  "Search downloads": "Поиск в загрузках",
+  "Recently played playlists": "Недавно прослушанные плейлисты",
+  "New to you": "Новое для вас",
+  "Your artist mix": "Микс ваших исполнителей",
+  "More {genre}": "Больше музыки: {genre}",
   "Connected on this device. Spotify track IDs are used to verify titles, artists, duration and recording codes.": "Подключено на этом устройстве. По ID трека Spotify проверяются название, исполнители, длительность и код записи.",
   "Optional: use Spotify track IDs to check metadata during imports and rematching. No playback or private library access.": "Можно проверять данные по ID треков Spotify при импорте и повторном подборе. Без доступа к воспроизведению и личной медиатеке.",
   "In the Spotify Developer Dashboard, add this redirect URI to your app, then enter its Client ID below. Never enter a client secret.": "В Spotify Developer Dashboard добавьте этот Redirect URI в настройки приложения и введите его Client ID ниже. Не вводите Client Secret.",

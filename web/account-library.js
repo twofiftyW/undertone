@@ -7,7 +7,7 @@ const LIBRARY_FIELDS = ['liked', 'imports', 'playlists', 'followedArtists'];
 const TRACK_FIELDS = ['id', 'remoteId', 'source', 'kind', 'title', 'artist', 'genre', 'duration',
   'explicit', 'isrc', 'year', 'views', 'addedAt'];
 const PLAYLIST_FIELDS = ['id', 'name', 'pinnedAt', 'lastPlayedAt', 'importedFrom', 'importedAt', 'spotifyImportKey', 'syncDevice', 'syncId'];
-const RECORD_FIELDS = ['title', 'artist', 'album', 'uri', 'duration', 'isrc'];
+const RECORD_FIELDS = ['title', 'artist', 'album', 'uri', 'duration', 'isrc', 'genre'];
 const validId = value => typeof value === 'string' && ID.test(value) && !(value in Object.prototype);
 const ids = values => Array.isArray(values) ? values.filter(validId) : [];
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -142,6 +142,7 @@ function mergeTrackOrder(base, local, remote) {
 function mergePlaylist(base = {}, local, remote) {
   const fields = new Set([...Object.keys(local), ...Object.keys(remote)]);
   const playlist = Object.fromEntries([...fields].map(key => [key, choose(base[key], local[key], remote[key])]));
+  if (local.lastPlayedAt || remote.lastPlayedAt) playlist.lastPlayedAt = Math.max(local.lastPlayedAt || 0, remote.lastPlayedAt || 0);
   playlist.trackIds = mergeTrackOrder(base.trackIds || [], local.trackIds, remote.trackIds);
   if (local.spotifyAppendKeys || remote.spotifyAppendKeys) {
     playlist.spotifyAppendKeys = mergeCollection(base.spotifyAppendKeys || [], local.spotifyAppendKeys || [],

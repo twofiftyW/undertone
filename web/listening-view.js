@@ -23,7 +23,11 @@ export function listeningView({ page, owner, nativeAudio, h, art, icon, getTrack
       const initials = item.name.split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase();
       return `<span class="ls-art ls-round" aria-hidden="true" data-stats-artist="${h(item.name)}" data-artist-id="${h(item.artistId || '')}" data-portrait="${h(item.artwork || '')}" data-catalog="${item.catalogArtist ? '1' : ''}">${h(initials)}</span>`;
     }
-    return `<span class="ls-art ${artist ? 'ls-round' : ''}">${item?.artwork ? art(item) : icon(artist ? 'performer' : 'music')}</span>`;
+    // Daily rows intentionally have no private image URL. Older weeks may
+    // outlive the track in the recent list, but still have its Subsonic ID.
+    const id = /^navidrome:([a-zA-Z0-9_-]{1,96})$/.exec(item?.id || '')?.[1];
+    const song = id ? { source: 'navidrome', remoteId: id, coverId: getTrack(item.id)?.coverId } : item;
+    return `<span class="ls-art ${artist ? 'ls-round' : ''}">${id || song?.artwork ? art(song) : icon(artist ? 'performer' : 'music')}</span>`;
   };
   const winner = (item, artist) => `<article class="ls-winner">
     <small>${artist ? tr('Top artist') : tr('Top song')}</small>
