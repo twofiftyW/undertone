@@ -350,6 +350,15 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
 .android-app .now-playing { touch-action:pan-y; position:relative; overflow:hidden; user-select:none }
 .android-app .now-playing :is(.now-art,.now-text) { transform:translateX(var(--track-shift,0)); transition:transform .19s ease-out }
 .android-app .now-playing.scrubbing-track :is(.now-art,.now-text) { transition:none }
+.android-app dialog:not(.reading) .lyrics-recording { touch-action:pan-y; user-select:none }
+.android-app .lyrics-cover img { -webkit-user-drag:none }
+.android-app .lyrics-cover :is(img,.missing-cover) { transform:translateX(var(--track-shift,0)); transition:transform .19s ease-out }
+.android-app .scrubbing-track .lyrics-cover :is(img,.missing-cover) { transition:none }
+.android-app .lyrics-cover .skip-cue { padding:0 12px; color:white; text-shadow:0 1px 5px #000 }
+.android-app .lyrics-cover .skip-cue .icon { width:32px; height:32px; filter:drop-shadow(0 1px 4px #0009) }
+@media (prefers-reduced-motion:reduce) {
+  .android-app .lyrics-cover :is(img,.missing-cover) { transition:none; transform:none }
+}
 .android-app #now-artist:disabled { pointer-events:none }
 .skip-cue { position:absolute; inset:0; display:none; align-items:center; pointer-events:none; color:var(--ice); opacity:.5 }
 .skip-cue .icon { width:24px; height:24px; fill:currentColor }
