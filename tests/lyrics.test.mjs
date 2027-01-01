@@ -232,3 +232,39 @@ test('a matched Genius page can still be opened when verification is required', 
   await session.readGenius(async () => 'Verified words', track);
   assert.equal(content.text, 'Verified words');
 });
+
+test('changing source separates pending lookups and only accepts a known preference', async t => {
+  const { cleanPreferences, preferences, storePreferences } = await import('../web/preferences.js');
+  const values = new Map();
+  globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key,v) => values.set(key,v), removeItem: key => values.delete(key) };
+  globalThis.document = { documentElement: { style: {setProperty() {}}, classList: {toggle() {}} } };
+  t.after(() => { delete globalThis.localStorage; delete globalThis.document; });
+  assert.deepEqual(cleanPreferences({ lyricsSources:{ automatic:false, order:['lrclib','lrclib','genius'] } }), {});
+  const queries = [];
+  const load = createLyricsLoader(async q => { queries.push(q.order); return { plainLyrics: 'Test' }; });
+  const first = load(track);
+  const order = ['lrclib', 'genius', 'karaoke'];
+  storePreferences({ lyricsSources:{ automatic:false, order } });
+  assert.deepEqual(preferences().lyricsSources, { automatic:false, order });
+  await Promise.all([first, load(track)]);
+  storePreferences({ lyricsSources:{ automatic:true, order } });
+  await load(track);
+  assert.deepEqual(preferences().lyricsSources.order, order);
+  const defaults = ['karaoke', 'lrclib', 'genius'];
+  assert.deepEqual(queries, [defaults, order, defaults]);
+});
+
+test('a new source retries a confirmed miss and can replace a cached timeline with Genius text', async () => {
+  let calls = 0;
+  const rendered = [];
+  const session = createLyricsSession(async (_, options) => {
+    if (!calls++) return { kind:'missing' };
+    if (options?.refreshSync) return { kind:'plain', text:'Test', provider:'Genius' };
+    return { kind:'timed', lines:[], refreshSync:true };
+  }, { show() {}, isOpen: () => true, render: content => rendered.push(content.kind), highlight() {} });
+  await session.open(track);
+  assert.equal(session.unavailable,true);
+  await session.providerChanged(track);
+  assert.equal(session.unavailable,false);
+  assert.deepEqual(rendered, ['missing', 'timed', 'plain']);
+});

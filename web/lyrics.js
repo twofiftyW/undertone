@@ -1,3 +1,26 @@
+export const lyricProviders = [
+  { id: 'karaoke', name: 'Better Lyrics + QQ Music', description: 'Karaoke highlighting by word or syllable when available.' },
+  { id: 'lrclib', name: 'LRCLIB', description: 'Time-synced lyrics that follow the song line by line.' },
+  { id: 'genius', name: 'Genius', description: 'Plain lyrics without timing. Some songs require verification.' },
+];
+
+const defaultOrder = lyricProviders.map(p => p.id);
+
+export function validLyricsOrder(order) {
+  return Array.isArray(order) && order.length === defaultOrder.length && defaultOrder.every(id => order.includes(id));
+}
+
+export function lyricsSettingsValue() {
+  let value;
+  try { value = JSON.parse(globalThis.localStorage?.getItem('undertone.lyricsSources') || 'null'); } catch {}
+  if (typeof value?.automatic === 'boolean' && validLyricsOrder(value.order)) return value;
+  return { automatic: true, order: [...defaultOrder] };
+}
+
+export function lyricsOrder({ automatic, order } = lyricsSettingsValue()) {
+  return automatic ? [...defaultOrder] : order;
+}
+
 function cleanField(value) {
   return typeof value === 'string' ? value.normalize('NFC').trim().replace(/\s+/gu, ' ') : '';
 }
@@ -93,9 +116,10 @@ export function createLyricsLoader(fetchLyrics) {
     const query = lyricsQuery(track);
     if (!query) return cacheOnly ? null : { kind: 'missing' };
     const key = lyricsKey(track);
-    const operation = JSON.stringify([key, cacheOnly, refreshSync]);
+    const order = lyricsOrder();
+    const operation = JSON.stringify([key, order, cacheOnly, refreshSync]);
     if (!pending.has(operation)) {
-      const request = Promise.resolve().then(() => fetchLyrics({ ...query, key, cacheOnly, refreshSync })).then(record => {
+      const request = Promise.resolve().then(() => fetchLyrics({ ...query, key, order, cacheOnly, refreshSync })).then(record => {
         if (!record) return cacheOnly ? null : { kind: 'missing' };
         const content = lyricContent(record);
         if (content.kind === 'missing') {
@@ -150,11 +174,12 @@ export function createLyricsSession(load, view, saveText) {
     if (!view.isOpen()) return;
     view.render(result);
     if (result.refreshSync && globalThis.navigator?.onLine !== false) {
-      // Keep older saved lyrics usable while looking for finer timing.
+      // Keep offline lyrics visible while checking the preferred source.
       if (result.kind === 'timed') { lines = result.lines; sync(position, sampleTime); }
       try { result = await load(track, { refreshSync: true }); }
       catch { return; }
-      if (ticket !== request || !view.isOpen() || result?.kind !== 'timed') return;
+      if (ticket !== request || !view.isOpen() || !['timed', 'plain'].includes(result?.kind)) return;
+      lines = null;
       view.render(result);
     }
     if (result.kind === 'timed') {
@@ -178,6 +203,15 @@ export function createLyricsSession(load, view, saveText) {
     view.render(result);
   }
 
+  function providerChanged(track) {
+    ++request;
+    confirmed.clear();
+    absence = '';
+    lines = null;
+    view.availability?.(!!track);
+    if (track && view.isOpen()) return open(track);
+  }
+
   function trackChanged(track) {
     const key = lyricsKey(track);
     if (key === trackKey) return;
@@ -193,5 +227,5 @@ export function createLyricsSession(load, view, saveText) {
     view.close();
   }
 
-  return { open, readGenius, trackChanged, sync, get unavailable() { return !!absence; }, get position() { return position; } };
+  return { open, readGenius, trackChanged, providerChanged, sync, get unavailable() { return !!absence; }, get position() { return position; } };
 }

@@ -93,6 +93,79 @@ class ProviderTest(unittest.TestCase):
             self.assertEqual(self.lookup()['provider'], 'Offline')
             self.assertEqual(self.lookup(cacheOnly=True)['syncedLyrics'], '[00:02.03]First')
 
+    def test_all_orders_resume_after_account_handoff(self):
+        from itertools import permutations
+        for order in permutations(('karaoke', 'lrclib', 'genius')):
+            with self.subTest(order=order):
+                tried = []
+                def miss(provider, *_):
+                    tried.append(provider)
+                def genius_miss(title, artist, token, hits, path):
+                    if hits is None:
+                        tried.append('genius')
+                        return {'reason': 'token'}
+                    return {'matched': False}
+                with patch('lyrics.synced', side_effect=miss), patch('lyrics.genius', side_effect=genius_miss):
+                    self.assertEqual(self.lookup(order=list(order))['reason'], 'token')
+                    self.assertFalse(self.lookup(order=list(order), geniusHits=[])['matched'])
+                self.assertEqual(tried, list(order))
+
+    def test_invalid_order_uses_default(self):
+        with patch('lyrics.request', return_value=(404, b'')) as req:
+            self.lookup(order=['genius', 'genius', 'lrclib'])
+            self.assertTrue(req.call_args_list[0].args[0].endswith('/getLyrics'))
+
+    def test_lrclib_first_and_independent_offline_caches(self):
+        lrc = dict(artistName='Night Shift', trackName='Lights', duration=87, syncedLyrics='[00:02]Test')
+        with patch('lyrics.request', return_value=(200, json.dumps([lrc]))) as get:
+            self.assertEqual(self.lookup(order=['lrclib', 'karaoke', 'genius'])['provider'], 'LRCLIB')
+            self.assertIn('lrclib.net', get.call_args.args[0])
+            get.assert_called_once()
+        qq = '<QrcInfos><Lyric_1 LyricContent="[2350,800]Test(2350,800)"/></QrcInfos>'
+        with patch('lyrics.request', side_effect=[(404, b''), (200, json.dumps({'lyrics': qq}))]) as get:
+            self.assertTrue(self.lookup(order=['karaoke', 'lrclib', 'genius'])['refreshSync'])
+            get.assert_not_called()
+            self.assertEqual(self.lookup(order=['karaoke', 'lrclib', 'genius'], refreshSync=True)['provider'], 'QQ Music · Better Lyrics')
+            self.assertEqual(get.call_count, 2)
+        with patch('lyrics.request', side_effect=AssertionError('unexpected network')):
+            self.assertEqual(self.lookup(cacheOnly=True, order=['lrclib', 'karaoke', 'genius'])['provider'], 'LRCLIB')
+            self.assertEqual(self.lookup(order=['karaoke', 'lrclib', 'genius'])['provider'], 'QQ Music · Better Lyrics')
+            self.lookup(confirmedText='Manually confirmed')
+            self.assertEqual(self.lookup(order=['genius', 'karaoke', 'lrclib'])['provider'], 'Genius')
+            self.assertEqual(self.lookup(order=['lrclib', 'karaoke', 'genius'])['provider'], 'LRCLIB')
+
+    def test_lrclib_fallback_order_and_account_handoff(self):
+        with patch('lyrics.request', return_value=(404, b'')) as get:
+            self.assertEqual(self.lookup(order=['lrclib', 'karaoke', 'genius'])['reason'], 'token')
+            self.assertEqual([call.args[0] for call in get.call_args_list], [
+                'https://lrclib.net/api/search', 'https://api.betterlyrics.org/getLyrics',
+                'https://api.betterlyrics.org/qq/getLyrics'])
+            self.assertFalse(self.lookup(order=['lrclib', 'karaoke', 'genius'], geniusHits=[])['matched'])
+            self.assertEqual(get.call_count, 3)
+
+    def test_genius_first_account_then_timed_fallback(self):
+        with patch('lyrics.request', return_value=(404, b'')) as get:
+            self.assertEqual(self.lookup(order=['genius', 'karaoke', 'lrclib'])['reason'], 'token')
+            get.assert_not_called()
+            self.assertFalse(self.lookup(order=['genius', 'karaoke', 'lrclib'], geniusHits=[])['matched'])
+            self.assertEqual(get.call_count, 3)
+            self.assertTrue(get.call_args_list[0].args[0].endswith('/getLyrics'))
+            self.assertIn('lrclib.net', get.call_args.args[0])
+
+    def test_genius_first_over_legacy_timed_cache(self):
+        import hashlib
+        path = self.root / 'lyrics' / (hashlib.sha256(b'abc').hexdigest() + '.timed.json')
+        lyrics.atomic_write(path, dict(provider='Better Lyrics', timedLines=[{'time': 1, 'text': 'Test'}]))
+        hit = dict(title='Lights', primary_artist={'name': 'Night Shift'}, url='https://genius.com/Night-shift-lights-lyrics')
+        with patch('lyrics.request', return_value=(200, b'<div data-lyrics-container="true">Test</div>')) as req:
+            self.assertEqual(self.lookup(order=['genius', 'karaoke', 'lrclib'], cacheOnly=True)['provider'], 'Better Lyrics')
+            self.assertTrue(self.lookup(order=['genius', 'karaoke', 'lrclib'])['refreshSync'])
+            self.assertEqual(self.lookup(order=['genius', 'karaoke', 'lrclib'], refreshSync=True)['reason'], 'token')
+            result = self.lookup(order=['genius', 'karaoke', 'lrclib'], refreshSync=True, geniusHits=[dict(type='song', result=hit)])
+            self.assertEqual(result['provider'], 'Genius')
+            req.assert_called_once_with(hit['url'])
+            self.assertEqual(self.lookup()['provider'], 'Better Lyrics')
+
     def test_playback_session_shared_with_offline_worker(self):
         with patch('monochrome.time.time', return_value=100), patch('monochrome.requests.post') as post:
             post.return_value.json.return_value = {'session': 'a+b', 'expires': 900}

@@ -18,7 +18,7 @@ import { palette } from './palette.js';
 import { equalizer } from './equalizer.js';
 import { catalogSource, ensurePlaybackSession, warmPlaybackSession, sessionReady, serverPreference } from './playback-session.js';
 import { WindowsCatalogPlayer } from './windows-catalog-player.js';
-import { createLyricsLoader, createLyricsSession, lyricLead } from './lyrics.js';
+import { createLyricsLoader, createLyricsSession, lyricLead, lyricProviders, lyricsOrder, lyricsSettingsValue } from './lyrics.js';
 import { showLyricsTrack } from './lyrics-layout.js';
 import { createLyricsView } from './lyrics-view.js';
 import { importSources, supportedRecording, canDownload, canDownloadInBulk, resolveCatalogAudio, appendSpotifyPreview, prepareSpotifyCollections, appendSpotifyToPlaylist, replaceLibraryTracks, mergePCLibrary, savedTrackMetadata, isDuplicateImport } from "./library.js";
@@ -64,12 +64,14 @@ const lyricsView = createLyricsView({ dialog, openDialog, closeDialog, seekPlayb
 const lyricsSession = createLyricsSession(createLyricsLoader(async query => {
   const result = await musicRequest('lyrics', query);
   if (query.cacheOnly || !['token', 'invalid'].includes(result?.reason)) return result;
-  try {
-    const geniusHits = await account.geniusHits(query);
-    return await musicRequest('lyrics', { ...query, geniusHits });
-  } catch {
-    return { ...result, reason: 'error' };
+  let geniusHits;
+  try { geniusHits = await account.geniusHits(query); }
+  catch {
+    if (query.order.at(-1) === 'genius') return { ...result, reason: 'error' };
+    // Continue to timed sources even when account matching is offline.
+    geniusHits = [];
   }
+  return musicRequest('lyrics', { ...query, geniusHits });
 }), lyricsView, query => musicRequest('lyrics', query));
 let library = emptyLibrary();
 let db;
@@ -1877,19 +1879,68 @@ function navidromeSettings() {
 }
 
 
+function updateLyricsChoice() {
+  const settings = lyricsSettingsValue();
+  const order = lyricsOrder(settings);
+  $('#lyrics-automatic').checked = settings.automatic;
+  $('#lyrics-source-hint').textContent = settings.automatic
+    ? tr('Sources are tried from top to bottom. Turn off Automatic to change the order.')
+    : tr('Use the arrows to change the order. Changes are saved automatically.');
+  $('#lyrics-source-order').innerHTML = order.map((id, i) => {
+    const source = lyricProviders.find(p => p.id === id);
+    const arrow = (direction, disabled) => `<button type="button" class="icon-btn" data-source="${id}" data-move="${direction}"
+      aria-label="${h(tr(direction === 'up' ? 'Move {title} up' : 'Move {title} down', { title: source.name }))}"
+      ${disabled ? 'disabled' : ''}>${icon(direction)}</button>`;
+    return `<li><span class="source-rank" aria-hidden="true">${i + 1}</span>
+      <span><strong>${h(source.name)}</strong><small>${h(tr(source.description))}</small></span>
+      ${settings.automatic ? '' : `<div>${arrow('up', !i)}${arrow('down', i === order.length - 1)}</div>`}</li>`;
+  }).join('');
+}
+
+function saveLyricsChoice(settings) {
+  localStorage.setItem('undertone.lyricsSources', JSON.stringify(settings));
+  updateLyricsChoice();
+  lyricsSession.providerChanged(current);
+  preferencesChanged();
+}
+
 async function lyricsSettings() {
   const keys = await musicRequest('lyrics', { keyStatus: true });
   openDialog(`${dialogTop(tr('Lyrics settings'))}
-    <p class="dialog-description">${tr('Genius song matching is included with your account. You can also use a personal token.')}</p>
+    <fieldset class="lyrics-sources">
+      <legend>${tr('Lyrics sources')}</legend>
+      <label>${tr('Automatic')}<input id="lyrics-automatic" type="checkbox" role="switch" class="switch" aria-describedby="lyrics-source-hint"></label>
+      <p id="lyrics-source-hint"></p>
+      <ol id="lyrics-source-order" aria-live="polite"></ol>
+    </fieldset>
     <div class="lyric-timing">
       <label for="lyric-lead">${tr('Lyrics timing')} <output for="lyric-lead"></output></label>
       <input type="range" id="lyric-lead" min="-2" max="2" step="0.05" value="${lyricLead()}">
       <div><span>${tr('Later')}</span><button type="button">${tr('Original timing')}</button><span>${tr('Earlier')}</span></div>
     </div>
+    <p class="dialog-description">${tr('Genius song matching is included with your account. You can also use a personal token.')}</p>
     <form id="provider-keys"><label class="dialog-field">${tr('Genius access token')}
       <input class="dialog-input" name="genius" type="password" maxlength="512" autocomplete="off" placeholder="${tr(keys.genius ? 'Saved' : 'Use account access')}"></label>
       <div class="dialog-buttons"><button class="secondary-btn" type="submit" value="clear">${tr('Clear token')}</button>
       <button class="primary-btn" type="submit">${tr('Save')}</button></div></form>`, 'providers');
+  updateLyricsChoice();
+  $('#lyrics-automatic').onchange = event => {
+    saveLyricsChoice({ ...lyricsSettingsValue(), automatic: event.target.checked });
+  };
+  $('#lyrics-source-order').onclick = event => {
+    const button = event.target.closest('button[data-source]');
+    if (!button || button.disabled) return;
+    const settings = lyricsSettingsValue();
+    const { source, move } = button.dataset;
+    const { order } = settings;
+    const i = order.indexOf(source);
+    const j = i + (move === 'up' ? -1 : 1);
+    if (settings.automatic || i < 0 || !order[j]) return;
+    [order[i], order[j]] = [order[j], order[i]];
+    saveLyricsChoice(settings);
+    const selector = `#lyrics-source-order button[data-source="${source}"]:enabled`;
+    ($(selector + `[data-move="${move}"]`) || $(selector)).focus({ preventScroll: true });
+  };
   const lead = $('#lyric-lead');
   function showLead() {
     const value = Number(lead.value);
@@ -2395,6 +2446,10 @@ function refreshPreferences() {
   const old = preferences();
   if (JSON.stringify(p) === JSON.stringify(old)) return;
   storePreferences(p);
+  if (JSON.stringify(p.lyricsSources) !== JSON.stringify(old.lyricsSources)) {
+    lyricsSession.providerChanged(current);
+    if (dialog.open && $('#lyrics-automatic')) updateLyricsChoice();
+  }
   autoplay = p.autoplay === true;
   if (shuffle !== !!p.shuffle || repeat !== (p.repeat || 'off')) {
     shuffle = !!p.shuffle;

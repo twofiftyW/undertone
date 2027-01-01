@@ -1,4 +1,11 @@
 export const russian = {
+  "Lyrics sources": "Источники текста",
+  "Automatic": "Автоматически",
+  "Sources are tried from top to bottom. Turn off Automatic to change the order.": "Поиск идёт сверху вниз. Отключите автоматический режим, чтобы изменить порядок.",
+  "Use the arrows to change the order. Changes are saved automatically.": "Меняйте порядок стрелками. Изменения сохраняются автоматически.",
+  "Karaoke highlighting by word or syllable when available.": "Караоке с подсветкой слов или слогов, если доступна разметка.",
+  "Time-synced lyrics that follow the song line by line.": "Текст с построчной подсветкой в такт музыке.",
+  "Plain lyrics without timing. Some songs require verification.": "Обычный текст без синхронизации. Иногда требуется проверка.",
   "Listening time, genres, likes and playlists shape your mixes. Discover also explores collaborators and related artists.": "Миксы учитывают время прослушивания, жанры, любимые треки и плейлисты. На главной также появляются соавторы и похожие исполнители.",
   "Search liked songs": "Поиск в любимых треках",
   "Search downloads": "Поиск в загрузках",
