@@ -1,3 +1,4 @@
+import { validLyricsOrder } from './lyrics.js';
 import { presets, cleanPresets, validBands } from './equalizer.js';
 export const iconNames = { green: 'Green', blue: 'Blue', amoled: 'Black', gray: 'Gray', violet: 'Violet', coral: 'Coral', amber: 'Amber', rose: 'Rose', aurora: 'Aurora', sunset: 'Sunset', ice: 'Ice', lime: 'Lime' };
 
@@ -27,6 +28,10 @@ export function cleanPreferences(input = {}) {
   if (['off', 'one', 'all'].includes(input.repeat)) result.repeat = input.repeat;
   if (typeof input.autoplay === 'boolean') result.autoplay = input.autoplay;
   if (within(input.scale, 80, 140)) result.scale = input.scale;
+  const sources = input.lyricsSources;
+  if (typeof sources?.automatic === 'boolean' && validLyricsOrder(sources.order)) {
+    result.lyricsSources = { automatic: sources.automatic, order: [...sources.order] };
+  }
   if (within(input.lead, -2, 2)) result.lead = input.lead;
   return result;
 }
@@ -41,6 +46,7 @@ export function preferences() {
     primary: palette?.colors?.[0], secondary: palette?.colors?.[1], glass: palette?.glass,
     saved: palette?.saved, eq: read('eq'), eqPresets: read('eqPresets'), scale: read('scale'), autoplay: read('autoplay'),
     shuffle: read('shuffle'), repeat: localStorage.getItem('undertone.repeat'),
+    lyricsSources: read('lyricsSources'),
     lead: read('lyricsLead'), icon: localStorage.getItem('undertone-app-icon'),
     language: localStorage.getItem('undertone-language')
   });
@@ -62,6 +68,7 @@ export function storePreferences(value) {
   put('undertone.shuffle', p.shuffle);
   put('undertone.repeat', p.repeat);
   put('undertone.scale', p.scale);
+  put('undertone.lyricsSources', JSON.stringify(p.lyricsSources));
   put('undertone.lyricsLead', p.lead);
   setScale(p.scale);
 }

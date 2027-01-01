@@ -1,4 +1,4 @@
-"""Timed lyrics with a local cache and a plain-text Genius fallback."""
+"""Ordered karaoke, line-synced and plain lyrics with per-source offline caches."""
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -227,10 +227,15 @@ def qq_lines(payload, duration):
         yield line_at(start/1000, (start+length)/1000, pieces)
 
 
-def synced(title, artist, album, duration):
+PROVIDERS = ('karaoke', 'lrclib', 'genius')
+
+
+def synced(provider, title, artist, album, duration):
+    if provider == 'lrclib':
+        return lrclib(title, artist, album, duration)
     params = {'s': title, 'a': artist, 'al': album, 'd': duration}
-    for path, provider, parser in (('getLyrics', 'Better Lyrics', ttml_lines),
-                                   ('qq/getLyrics', 'QQ Music · Better Lyrics', qq_lines)):
+    for path, credit, parser in (('getLyrics', 'Better Lyrics', ttml_lines),
+                                 ('qq/getLyrics', 'QQ Music · Better Lyrics', qq_lines)):
         try:
             status, body = request('https://api.betterlyrics.org/' + path, params)
             if status != 200:
@@ -239,10 +244,13 @@ def synced(title, artist, album, duration):
             if not rows or len(rows) > 1200 or (duration and rows[-1]['time'] > duration+5):
                 continue
             if len(json.dumps(rows, ensure_ascii=False).encode()) < MAX_BRIDGE_BYTES - 1024:
-                return dict(provider=provider, timedLines=rows)
+                return dict(provider=credit, timedLines=rows)
         except (requests.RequestException, ValueError, TypeError, KeyError, ET.ParseError,
                 RuntimeError, AttributeError, OverflowError):
             continue
+
+
+def lrclib(title, artist, album, duration):
     try:
         # Keep the album in the exact lookup. Search also handles tracks with incomplete tags.
         query = {'artist_name': artist, 'track_name': title}
@@ -292,37 +300,69 @@ def lookup(args):
         return None
     key = args.get('key') or json.dumps([args.get(k) for k in ('artist', 'title', 'album', 'duration')])
     name = hashlib.sha256(key.encode('utf-8', errors='surrogatepass')).hexdigest()
-    path = root / 'lyrics' / (name + '.timed.json') if root else None
-    previous = None
-    if root:
-        try:
-            with path.open('rb') as stream:
-                cached = json.loads(stream.read(MAX_BRIDGE_BYTES))
-            if isinstance(cached, dict) and (cached.get('timedLines') or has_timing(cached.get('syncedLyrics'))):
-                return cached
-        except (ValueError, OSError):
-            pass
-        for ext in ('.synced.json', '.genius.json', '.json'):
-            saved = read_cached(root / 'lyrics' / (name + ext))
-            if saved:
-                previous = dict(saved, provider='Genius' if ext == '.genius.json' else 'Offline')
-                break
-    if args.get('cacheOnly'):
-        return previous
-    if args.get('confirmedText'):
+
+    def path(suffix):
+        return root / 'lyrics' / (name + suffix) if root else None
+
+    if args.get('confirmedText') and not args.get('cacheOnly'):
         record = normalized(dict(instrumental=False, plainLyrics=args['confirmedText']))
         if not record:
             return None
-        return store_record(root / 'lyrics' / (name + '.genius.json') if root else None,
-                            dict(record, provider='Genius'))
-    if previous and not args.get('refreshSync'):
-        return dict(previous, refreshSync=True)
-    hits = args.get('geniusHits')
-    result = None if isinstance(hits, list) else synced(title, artist, str(args.get('album') or '')[:350], int(args.get('duration') or 0))
-    if result:
-        return store_record(path, result)
-    if previous:
+        return store_record(path('.genius.json'), dict(record, provider='Genius'))
+
+    order = args.get('order')
+    if not isinstance(order, list) or len(order) != len(PROVIDERS) or not all(p in order for p in PROVIDERS):
+        order = list(PROVIDERS)
+    cached = {}
+    if root:
+        # Keep the shared timed cache from older builds readable. New entries
+        # are independent so switching providers never destroys offline lyrics.
+        for suffix in ('.timed.json', '.karaoke.json', '.lrclib.json'):
+            try:
+                with path(suffix).open('rb') as stream:
+                    record = json.loads(stream.read(MAX_BRIDGE_BYTES))
+                if isinstance(record, dict) and (record.get('timedLines') or has_timing(record.get('syncedLyrics'))):
+                    cached['lrclib' if record.get('provider') == 'LRCLIB' else 'karaoke'] = record
+            except (ValueError, TypeError, OSError):
+                pass
+        saved = read_cached(path('.genius.json'))
+        if saved:
+            cached['genius'] = dict(saved, provider='Genius')
+        legacy = read_cached(path('.synced.json')) or read_cached(path('.json'))
+        if legacy:
+            cached['Offline'] = dict(legacy, provider='Offline')
+    previous = next((cached[p] for p in order if p in cached), cached.get('Offline'))
+    if args.get('cacheOnly'):
         return previous
+    if previous and not args.get('refreshSync'):
+        if order[0] in cached:
+            return previous
+        # Show a saved fallback immediately while checking higher-priority providers.
+        return dict(previous, refreshSync=True)
+
+    hits = args.get('geniusHits')
+    if isinstance(hits, list):
+        # Resume at Genius without repeating failed sources or skipping later ones.
+        order = order[order.index('genius'):]
+    genius_result = None
+    for provider in order:
+        if provider in cached:
+            return cached[provider]
+        if provider == 'genius':
+            if previous and provider == order[-1]:
+                return previous
+            genius_result = genius(title, artist, token, hits, path('.genius.json'))
+            # Account matching runs in the app, not the native lyrics service.
+            if genius_result.get('plainLyrics') or genius_result.get('reason') in ('token', 'invalid'):
+                return genius_result
+        else:
+            result = synced(provider, title, artist, str(args.get('album') or '')[:350], int(args.get('duration') or 0))
+            if result:
+                return store_record(path('.' + provider + '.json'), result)
+    return previous or genius_result
+
+
+def genius(title, artist, token, hits, cache_path):
     query = artist + ' ' + title
     fallback = {'geniusURL': 'https://genius.com/search?q=' + quote(query, safe=''), 'matched': False}
     try:
@@ -349,7 +389,6 @@ def lookup(args):
         record = normalized({'instrumental': False, 'plainLyrics': parser.text()})
         if not record:
             return fallback
-        return store_record(root / 'lyrics' / (name + '.genius.json') if root else None,
-                            dict(record, provider='Genius'))
+        return store_record(cache_path, dict(record, provider='Genius'))
     except (requests.RequestException, ValueError, KeyError, TypeError):
         return dict(fallback, reason='error')

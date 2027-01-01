@@ -422,3 +422,15 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
 @media (max-height:750px) {
   .sidebar .main-nav { gap:2px; }
 }
+
+.lyrics-sources { border:none; margin:18px 0; padding:0; min-width:0 }
+.lyrics-sources legend { font-weight:650; font-size:calc(15px * var(--ui-scale,1)); padding:0 }
+.lyrics-sources p, .lyrics-sources small { display:block; font-size:calc(12px * var(--ui-scale,1)); color:var(--secondary); line-height:1.45; margin:3px 0 0 }
+.lyrics-sources label { display:flex; align-items:center; justify-content:space-between; margin:12px 0 6px; cursor:pointer; font-size:calc(14px * var(--ui-scale,1)) }
+#lyrics-source-order { margin:12px 0 0; padding:0; list-style:none }
+#lyrics-source-order li { display:grid; grid-template-columns:20px minmax(0,1fr) auto; gap:9px; align-items:center; margin-top:7px; padding:11px 9px; background:var(--surface-inset); border:1px solid var(--line); border-radius:12px; font-size:calc(14px * var(--ui-scale,1)) }
+#lyrics-source-order li > div { display:flex }
+#lyrics-source-order button { width:38px; height:42px }
+#lyrics-source-order button:disabled { opacity:.22 }
+.source-rank { text-align:center; font-size:13px; font-weight:700; color:var(--accent); font-variant-numeric:tabular-nums }
+@media (max-width:420px) { #lyrics-source-order li > div { flex-direction:column } }

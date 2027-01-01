@@ -1,6 +1,6 @@
 # Undertone
 
-A personal music player for Linux, Windows, and Android. **Undertone 0.2.3 Beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64.
+A personal music player for Linux, Windows, and Android. **Undertone 0.2.4 Beta** supports Linux x86_64, Windows 10/11 x64, Android 8+ on arm64-v8a and x86_64.
 
 Songs, artists, albums, and release tracks use Monochrome. Linux playback uses mpv with its own **Undertone** mixer identity, so another mpv application’s saved mute/volume settings do not silence this app. The app follows your system’s default output. Only one Undertone instance runs in a desktop session.
 
@@ -8,7 +8,7 @@ Songs, artists, albums, and release tracks use Monochrome. Linux playback uses m
 
 - **Linux:** Extract the `linux-x86_64.tar.gz` archive, then run `./install-linux.sh` from its `linux` folder. Open Undertone Beta from your app launcher. In a source checkout, `./run.sh` opens the packaged Linux build.
 - **Windows:** Extract the entire `windows-x64.zip` archive and run `Undertone.exe` inside the Undertone folder. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is required. Python and the music engine are included.
-- **Android:** Install Undertone 0.2.3 Beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
+- **Android:** Install Undertone 0.2.4 Beta over an earlier release to keep your library. Both use the original application ID (`personal.undertone.player`) and signing certificate. The app installs alongside the published 0.0.4-alpha (`personal.undertone.player.alpha`), with a separate library.
 
 Large collections keep their full scroll range on all three platforms. The app renders the visible tracks and nearby rows as you scroll.
 
@@ -26,9 +26,11 @@ Use the gear in the top bar. **Appearance**, **Language**, **Playback**, **Accou
 
 On first launch, create a free username and password or sign in with GitHub. Returning GitHub users should use the same GitHub account to keep their existing cloud library. Username and GitHub logins are separate accounts. Save your password in a password manager. There is no password recovery yet.
 
-**Settings → Account** shows sync status and lets you sign out. Playlists, likes, follows, recent listening, imported metadata, both accents, saved colors, glass, icon, text size, language, equalizer, autoplay, shuffle, repeat and lyrics timing sync on launch, on resume, after edits and periodically while visible. Audio files, credentials, output devices and volume stay local. See [account service setup](cloud/accounts/README.md).
+**Settings → Account** shows sync status and lets you sign out. Playlists, likes, follows, recent listening, imported metadata, both accents, saved colors, glass, icon, text size, language, equalizer, autoplay, shuffle, repeat, lyrics source order and lyrics timing sync on launch, on resume, after edits and periodically while visible. Audio files, credentials, output devices and volume stay local. See [account service setup](cloud/accounts/README.md).
 
 ## Updates
+
+After an upgrade, **What’s new** shows the installed version’s changes once, even offline. **Got it** dismisses this version. **Do not show again** hides future changelogs on this device without disabling update notifications. Reopen the notes or turn them back on in **Settings → Updates**.
 
 Open **Settings → Updates** to check the public GitHub release feed. Linux, Windows, and Android download and install their build after you approve it. Choose **Later** to keep an **Update available** button in the top bar. **Do not show again** hides future prompts and can be turned off under Updates. On Android, allow Undertone to install apps when prompted and confirm in the Android installer if the system asks.
 
@@ -126,13 +128,15 @@ Tap the artwork to expand the player. The playlist badge follows the queue. Sele
 
 Open **Settings → Playback** for a five-band equalizer, presets, or a custom curve. Select **Save preset**, enter a name, then choose **Save**. Tap a name under **My presets** to apply it. Slider changes and Reset leave saved curves intact. Reuse a name and choose **Replace** to update it, or select **× → Delete?** to remove it. Up to 64 personal presets sync with your account. Android maps the curve to the hardware bands provided by the device.
 
-**Settings → Playback → Lyrics settings** adjusts highlighting and scroll timing. Better Lyrics follows the original timestamps by default. Other providers retain the previous one-second lead. Any manual override applies to all providers. Select **Original timing** to follow the recording’s timestamps without a shift. This setting also applies to previously cached lyrics.
+**Settings → Playback → Lyrics settings** tries **Better Lyrics + QQ Music** (karaoke), **LRCLIB** (line timing) and **Genius** (plain text) in that order by default. Turn off **Automatic** and use the arrows to choose any order. Turning Automatic back on restores the default without forgetting your custom list. Saved lyrics remain available offline.
+
+The same screen adjusts highlighting and scroll timing. Better Lyrics follows the original timestamps by default. Other providers retain the previous one-second lead. Any manual override applies to all providers. Select **Original timing** to follow the recording’s timestamps without a shift. This setting also applies to previously cached lyrics.
 
 Animations follow the display callbacks supplied by the system WebView. The refresh rate can be lower than the monitor’s rate on some systems.
 
-Timed lyrics use Better Lyrics (TTML), then QQ via Better Lyrics, then LRCLIB. The player highlights syllables or words when timestamps are available and follows whole lines for LRC. Open Lyrics while online to cache successful results locally for offline playback. Existing saved lyrics stay readable.
+By default, timed lyrics use Better Lyrics (TTML), then QQ via Better Lyrics, then LRCLIB. The player highlights syllables or words when timestamps are available and follows whole lines for LRC. Open Lyrics while online to cache successful results locally for offline playback. Existing saved lyrics stay readable.
 
-When timed providers miss, signed-in users get Genius song matching automatically. The account service sends the artist and title to Genius and returns song metadata. Undertone loads the matching page for plain lyrics. Choose **Continue with Genius** if a matched song needs verification. If no lyrics match, the player returns to artwork and disables **Lyrics** for that track. If a provider fails, the player quietly returns to the cover. Reopen the expanded player to retry. You can override matching with a personal token in **Playback → Lyrics settings**. Personal tokens stay on the device.
+When Genius is selected or reached as a fallback, signed-in users get Genius song matching automatically. The account service sends the artist and title to Genius and returns song metadata. Undertone loads the matching page for plain lyrics. Choose **Continue with Genius** if a matched song needs verification. If no lyrics match, the player returns to artwork and disables **Lyrics** for that track. If a provider fails, the player quietly returns to the cover. Reopen the expanded player to retry. You can override matching with a personal token in **Playback → Lyrics settings**. Personal tokens stay on the device.
 
 Android automatically connects to an account-linked home server on sign-in or when you reopen the app. **Settings → Playback → Navidrome → Connect through my account** turns this off on the phone. The PC must be online and signed in. Signing out clears automatic access. A manually connected server takes priority and stays on its device.
 
@@ -182,6 +186,6 @@ To build the Android release, run `python3 scripts/android_setup.py` once. Set `
 
 ## Build Windows
 
-On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.2.3-beta-windows-x64.zip`.
+On a Linux development machine, use `python3 scripts/bootstrap.py` to prepare the project-local Rust toolchain and install Node.js, `clang-cl`, `lld-link`, and `uv`. Run `npm install`, then `python3 scripts/windows_build.py`. It cross-builds the x64 executable and packages the Windows Python runtime, catalog tools, and WebView2 app in `dist/Undertone-0.2.4-beta-windows-x64.zip`.
 
 The expected Android signing certificate SHA-256 is `ea5712d23e62568ceb43333a670275ed50777187fc7c52ce89ad4b8a516b2dfb`. The build helper also reads the original keystore from `.private/android-signing.p12` and the password from `.private/android-signing-password`. Git ignores the `.private` directory. Restrict access to it to the Windows account or Unix user that signs the release. User libraries and downloaded music are stored separately from the app.

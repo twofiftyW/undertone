@@ -1,6 +1,9 @@
 import { musicRequest, nativeRuntime } from './runtime.js';
 import { tr } from './i18n.js';
 
+// Let the provider recover in place before replacing a failed frame.
+const RETRY_DELAYS = [10000, 20000];
+
 function desktopCheck() {
   const box = document.createElement('dialog');
   const label = document.createElement('h3');
@@ -17,13 +20,32 @@ function desktopCheck() {
   box.append(label, status, retry, cancel);
   document.body.append(box);
   return new Promise((resolve, reject) => {
-    let timer, frame;
+    let frame, slowTimer, retryTimer;
+    let retries = 0;
+    let interactive = false;
+    function stopTimers() {
+      clearTimeout(slowTimer);
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
     function failed() {
-      clearTimeout(timer);
-      status.textContent = tr('Monochrome could not verify playback. Please try again.');
+      if (!box.open || retryTimer !== undefined) return;
+      clearTimeout(slowTimer);
+      const delay = RETRY_DELAYS[retries];
+      if (interactive || !delay) {
+        status.textContent = tr('Monochrome could not verify playback. Please try again.');
+        return;
+      }
+      status.textContent = tr('Verification failed. Retrying in {seconds} seconds…', { seconds: delay / 1000 });
+      retryTimer = setTimeout(() => {
+        retries++;
+        start();
+      }, delay);
     }
     function start() {
-      clearTimeout(timer);
+      stopTimers();
+      if (!box.open) return;
+      interactive = false;
       status.textContent = tr('Loading verification…');
       frame?.remove();
       frame = document.createElement('iframe');
@@ -31,24 +53,37 @@ function desktopCheck() {
       frame.width = 300;
       frame.height = 106;
       frame.style.border = 'none';
-      frame.onerror = failed;
+      frame.onerror = event => {
+        if (event.currentTarget === frame) failed();
+      };
       frame.src = 'https://monochrome.st/challenge';
       status.after(frame);
-      timer = setTimeout(() => { status.textContent = tr('Still waiting for verification. You can retry.'); }, 15000);
+      slowTimer = setTimeout(() => { status.textContent = tr('Still waiting for verification. You can retry.'); }, 15000);
     }
     function receive(event) {
-      if (event.origin !== 'https://monochrome.st' || event.source !== frame.contentWindow ||
+      if (!box.open || event.origin !== 'https://monochrome.st' || event.source !== frame.contentWindow ||
           event.data?.type !== 'monochrome-challenge') return;
       const { state, token } = event.data;
       if (state === 'error') failed();
-      if (state === 'interactive') { clearTimeout(timer); status.textContent = ''; }
-      if (state === 'done' && typeof token === 'string' && token.trim()) resolve(token);
+      if (state === 'interactive') {
+        interactive = true;
+        stopTimers();
+        status.textContent = '';
+      }
+      if (state === 'idle') interactive = false;
+      if (state === 'done' && typeof token === 'string' && token.trim()) {
+        stopTimers();
+        resolve(token);
+      }
     }
     window.addEventListener('message', receive);
-    retry.onclick = start;
+    retry.onclick = () => {
+      retries = 0;
+      start();
+    };
     cancel.onclick = () => box.close();
     box.onclose = () => {
-      clearTimeout(timer);
+      stopTimers();
       window.removeEventListener('message', receive);
       box.remove();
       reject(new Error(tr('Playback verification cancelled.')));

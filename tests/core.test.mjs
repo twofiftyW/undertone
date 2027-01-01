@@ -464,7 +464,7 @@ test('a failed native load reports an error and can be retried', async () => {
   } finally { player.dispose(); }
 });
 
-import { canDownload, resolveCatalogAudio, spotifyPlaceholder, replaceLibraryTrack, replaceLibraryTracks, prepareSpotifyCollections, appendSpotifyPreview, appendSpotifyToPlaylist } from '../web/library.js';
+import { canDownload, canDownloadInBulk, resolveCatalogAudio, spotifyPlaceholder, replaceLibraryTrack, replaceLibraryTracks, prepareSpotifyCollections, appendSpotifyPreview, appendSpotifyToPlaylist } from '../web/library.js';
 
 test('switching Linux tracks stops the old sound and ignores its delayed native errors', async () => {
   let state = { token: 0, paused: true, ready: false };
@@ -535,6 +535,15 @@ test('copying a PC library preserves phone collections and updates stable PC cop
   const pinned = mergePCLibrary(merged, incoming, device);
   assert.equal(pinned.playlists[1].pinnedAt, 100);
   assert.equal(pinned.playlists[1].lastPlayedAt, 200);
+});
+
+test('Download all skips Navidrome without disabling individual server downloads', () => {
+  const server = { source: 'navidrome', remoteId: 'server-song_42' };
+  const video = { source: 'youtube', remoteId: 'ao4RCon11eY' };
+  const catalog = { source: 'monochrome', remoteId: '159277913216937984' };
+  assert.equal(canDownload(server), true);
+  assert.equal([server].some(canDownloadInBulk), false);
+  assert.deepEqual([server, video, { source: 'local' }, catalog, server].filter(canDownloadInBulk), [video, catalog]);
 });
 
 test('downloaded songs resolve from the device without resolving an internet stream', async () => {
