@@ -34,6 +34,11 @@ export function canDownload(track) {
     track?.source === 'monochrome' && /^\d{17,20}$/.test(String(track.remoteId));
 }
 
+// Navidrome downloads are opt-in, not part of a collection's Download all.
+export function canDownloadInBulk(track) {
+  return canDownload(track) && track.source !== 'navidrome';
+}
+
 // Check the device before resolving a network stream, including after a restart.
 export async function resolveCatalogAudio(track, native, request, force = false, offlineOnly = false) {
   if (native && canDownload(track)) {
