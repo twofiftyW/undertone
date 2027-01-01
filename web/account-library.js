@@ -1,3 +1,4 @@
+import { playlistDetails } from './playlist-details.js';
 import { presetKey } from './equalizer.js';
 import { cleanPreferences } from './preferences.js';
 import { importSources, supportedRecording } from './library.js';
@@ -42,6 +43,7 @@ export function accountSnapshot(library = {}) {
   const imports = [...new Set(ids(library.imports))];
   const playlists = (library.playlists || []).filter(p => validId(p?.id) && typeof p.name === 'string').map(p => ({
     ...fields(p, PLAYLIST_FIELDS),
+    ...playlistDetails(p),
     trackIds: ids(p.trackIds),
     ...(Array.isArray(p.spotifyAppendKeys) ? { spotifyAppendKeys: ids(p.spotifyAppendKeys) } : {})
   }));
