@@ -1,5 +1,5 @@
 export const lyricProviders = [
-  { id: 'karaoke', name: 'Better Lyrics + QQ Music', description: 'Karaoke highlighting by word or syllable when available.' },
+  { id: 'karaoke', name: 'Better Lyrics + QQ Music', description: 'Karaoke highlighting by word or syllable when available. Some lyrics may be censored.' },
   { id: 'lrclib', name: 'LRCLIB', description: 'Time-synced lyrics that follow the song line by line.' },
   { id: 'genius', name: 'Genius', description: 'Plain lyrics without timing. Some songs require verification.' },
 ];
