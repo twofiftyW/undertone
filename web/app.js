@@ -76,6 +76,7 @@ const lyricsSession = createLyricsSession(createLyricsLoader(async query => {
 let library = emptyLibrary();
 let db;
 let storageReady = false;
+let existingLibrary = false;
 let saveChain = Promise.resolve();
 let page = "discover";
 let searchCategory = "all";
@@ -254,6 +255,7 @@ async function loadLibrary() {
     saved = await idbRequest(db.transaction("library").objectStore("library").get("state"));
   }
   if (saved) {
+    existingLibrary = true;
     if (saved.version !== 1 || !saved.tracks || ![saved.liked, saved.imports, saved.playlists, saved.recent].every(Array.isArray)) throw new Error(tr("Library format could not be read"));
     library = { ...emptyLibrary(), ...saved };
     for (const [id, track] of Object.entries(library.tracks)) {
@@ -1533,7 +1535,7 @@ async function addTrackToPlaylist(playlistId, trackId) {
 }
 
 function about() {
-  const version = updates?.version || "0.2.3 Beta";
+  const version = updates?.version || "0.2.4 Beta";
   openDialog(`${settingsHeader('about')}<div class="about-brand"><img data-app-icon src="${appIconPath()}" width="44" height="44" alt=""><h2>undertone.</h2></div><div class="about-list"><div><strong>${h(tr("Music, with less noise."))}</strong>${h(tr("No app account, ads, or subscription."))}</div><div><strong>${h(tr("Search Monochrome."))}</strong>${h(tr("Songs, artists, albums, and release tracks come from its public Tracks catalog."))}</div><div><strong>${h(tr("Artist mixes."))}</strong>${h(tr("Listening time, genres, likes and playlists shape your mixes. Discover also explores collaborators and related artists."))}</div><div><strong>${h(tr("Sound that follows your computer."))}</strong>${h(tr("Undertone has its own volume channel and uses your system’s default output."))}</div><div><strong>${h(tr("Listen offline."))}</strong>${h(tr("Download songs, albums, or playlists. Saved audio is used before an internet stream."))}</div><div><strong>${h(tr("Bring your Spotify library."))}</strong>${h(tr("Import playlists and Liked Songs from account-data JSON/ZIP files or playlist CSVs. Unmatched songs stay visible for review."))}</div><div><strong>${h(tr("Your collection stays yours."))}</strong>${h(tr("Imported files, downloads, and your library stay on this device. Connect your phone and PC to copy them over Wi-Fi."))}</div><div><strong>${h(tr("A few shortcuts."))}</strong>${h(tr("Space to play or pause. / to search. M to mute."))}</div></div><p class="about-version">Undertone ${h(version)} · ${platform === "ios" ? "iOS" : nativeAudio ? "Android" : platform === "windows" ? "Windows" : "Linux"}</p>`, 'settings-about');
 }
 
@@ -3148,4 +3150,4 @@ updateVolume();
 render();
 loadCatalog();
 
-updates?.start();
+updates?.start(existingLibrary);
