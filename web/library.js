@@ -1,3 +1,4 @@
+import { playlistDetails } from './playlist-details.js';
 // A metadata-only PC copy can list a local track before the phone has its audio.
 export async function isDuplicateImport(listed, track, bytes, androidDevice) {
   if (!listed || !androidDevice) return listed;
@@ -263,6 +264,11 @@ export function mergePCLibrary(local, incoming, deviceId, recipient) {
     const next = { id: previous?.id || (returning ? sourceId : `pc:${source}:${sourceId}`), name: p.name,
       trackIds: [...p.trackIds], pinnedAt: previous?.pinnedAt ?? p.pinnedAt ?? 0,
       lastPlayedAt: Math.max(previous?.lastPlayedAt || 0, p.lastPlayedAt || 0) };
+    if (previous) {
+      delete previous.cover;
+      delete previous.description;
+    }
+    Object.assign(next, playlistDetails(p));
     if (!returning) Object.assign(next, { syncDevice: source, syncId: sourceId });
     if (previous) Object.assign(previous, next);
     else {

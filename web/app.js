@@ -22,6 +22,8 @@ import { createLyricsLoader, createLyricsSession, lyricLead, lyricProviders, lyr
 import { showLyricsTrack } from './lyrics-layout.js';
 import { createLyricsView } from './lyrics-view.js';
 import { importSources, supportedRecording, canDownload, canDownloadInBulk, resolveCatalogAudio, appendSpotifyPreview, prepareSpotifyCollections, appendSpotifyToPlaylist, replaceLibraryTracks, mergePCLibrary, savedTrackMetadata, isDuplicateImport } from "./library.js";
+import { playlistForm, bindPlaylistForm } from './playlist-editor.js';
+import { playlistDetails, playlistImage } from './playlist-details.js';
 import { coverCollage, serverCover } from './covers.js';
 import { serverCovers } from './server-covers.js';
 import { deviceLink } from './link.js';
@@ -315,7 +317,8 @@ function isLiked(id) {
   return likedIds.has(id);
 }
 
-function playlistCover(ids) {
+function playlistCover({ trackIds: ids, cover }) {
+  if (playlistImage(cover)) return art({ artwork: cover });
   const coverTracks = [];
   for (const id of ids) {
     const track = tracks.get(id) || library.tracks[id];
@@ -377,7 +380,7 @@ function renderDiscover() {
   const sections = homeData.sections;
   let content = `<div class="home-heading"><div><h1>${h(tr("Made for you"))}</h1><p>${h(tr("Recommendations from your listening, likes, and followed artists."))}</p></div><button class="secondary-btn" data-action="refresh">${icon("repeat")}${h(tr("Refresh"))}</button></div>`;
   if (recent.length) content += `<div class="recent-tiles" aria-label="${h(tr('Recently played playlists'))}">${recent.map(p => `<div class="recent-tile">
-    <button class="recent-cover art-placeholder" data-view="playlist:${h(p.id)}" aria-label="${h(p.name)}">${playlistCover(p.trackIds)}</button>
+    <button class="recent-cover art-placeholder" data-view="playlist:${h(p.id)}" aria-label="${h(p.name)}">${playlistCover(p)}</button>
     <div><button class="entity-title" data-view="playlist:${h(p.id)}">${h(p.name)}</button><div class="card-artist">${h(countLabel(p.trackIds.length))}</div></div>
     <button class="icon-btn" data-action="play-playlist" data-id="${h(p.id)}" aria-label="${h(tr('Play {title}', { title: p.name }))}">${icon('play')}</button></div>`).join('')}</div>`;
   if (!sections.length && remoteStatus === "loading") content += `<div class="music-section">${skeleton()}</div>`;
@@ -569,13 +572,16 @@ function renderCollection() {
   if (!local && !liked && !downloaded && !collection) return empty("music", tr("This playlist is gone."), tr("There’s more music waiting for you."));
   const title = downloaded ? tr("Downloads") : liked ? tr("Liked songs") : local ? tr("Your music, here.") : collection.name;
   const list = collectionTracks();
-  const subtitle = downloaded ? tr("Saved on this device. Playback uses these files before the internet.") : liked ? tr("All the songs that felt like a yes.") : local ? tr("Imported audio saved on this device.") : tr("A little collection, entirely your own.");
+  const subtitle = downloaded ? tr("Saved on this device. Playback uses these files before the internet.") : liked ? tr("All the songs that felt like a yes.") : local ? tr("Imported audio saved on this device.") : playlistDetails(collection).description || tr("A little collection, entirely your own.");
   const results = collection || ((liked || downloaded) && list.length > 0)
     ? `${renderPlaylistSearch(liked ? 'Search liked songs' : downloaded ? 'Search downloads' : 'Search this playlist')}<div id="playlist-search-results">${renderPlaylistTrackResults(collection, list)}</div>`
     : list.length ? trackRows(list)
     : downloaded ? empty("download", tr("Keep your music with you."), tr("Download a song, album, or playlist to play it from this device without streaming."), "discover", tr("Find music"))
     : empty(local ? "folder" : "heart", local ? tr("A home for your own music.") : tr("Your favorites start here."), local ? tr("Import MP3, FLAC, WAV, M4A, or other audio your device supports. Originals stay right where they are.") : tr("Tap the heart on anything you love. We’ll keep it here for you."), local ? "import" : "discover", local ? tr("Import") : tr("Explore music"));
-  return `<div class="page-heading"><div class="page-heading-row"><div class="collection-cover ${liked ? "heart-cover" : local ? "folder-cover" : ""}">${collection ? art({ tracks: list }) : icon(liked ? "heart" : local ? "folder" : "music")}</div><div><span class="eyebrow">${local ? tr("ALWAYS WITH YOU") : tr("YOUR COLLECTION")}</span><h1>${h(title)}</h1><p>${h(subtitle)}<br>${countLabel(list.length)}</p></div></div></div><div class="page-toolbar${collection || liked ? ' playlist-toolbar' : ''}"><button class="primary-btn" data-action="play-all" ${!list.some(track => track.source !== "unmatched") ? "disabled" : ""}>${icon("play")}${h(tr("Play all"))}</button>${local ? `<button class="secondary-btn" data-action="import" aria-haspopup="dialog">${icon("import")}${h(tr("Import"))}</button>` : `<button class="secondary-btn" data-action="shuffle-all" ${!list.some(track => track.source !== "unmatched") ? "disabled" : ""}>${icon("shuffle")}${h(tr("Shuffle"))}</button>`}${!local && !downloaded && list.some(canDownloadInBulk) ? `<button class="secondary-btn" data-action="download-collection">${icon("download")}${h(tr("Download all"))}</button>` : ""}${(liked || collection) && list.some(track => track.importRecord) ? rematchButton() : ""}${liked && library.liked.length ? `<button class="secondary-btn" data-action="clear-likes" aria-haspopup="dialog">${icon("trash")}${h(tr("Clear likes"))}</button>` : ""}${downloaded ? `<button class="secondary-btn" data-action="download-status">${h(tr("Downloads"))}</button>` : ""}${collection ? `<button class="secondary-btn" data-action="import" aria-haspopup="dialog" data-id="${h(collection.id)}">${icon("import")}${h(tr("Import"))}</button><button class="secondary-btn ${collection.pinnedAt ? "on" : ""}" data-action="pin-playlist" data-id="${h(collection.id)}" aria-pressed="${!!collection.pinnedAt}">${icon("pin")}${collection.pinnedAt ? tr("Unpin") : tr("Pin playlist")}</button><button class="icon-btn" data-action="rename-playlist" aria-label="${h(tr("Rename playlist"))}">${icon("edit")}</button><button class="icon-btn" data-action="delete-playlist" aria-label="${h(tr("Delete playlist"))}">${icon("trash")}</button>` : ""}<select id="sort" aria-label="${h(tr("Sort tracks"))}"><option value="added" ${sort === "added" ? "selected" : ""}>${h(tr("Recently added"))}</option><option value="title" ${sort === "title" ? "selected" : ""}>${h(tr("Song title"))}</option><option value="artist" ${sort === "artist" ? "selected" : ""}>${h(tr("Artist"))}</option></select></div>${results}`;
+  const cover = collection
+    ? `<button class="collection-cover playlist-edit-cover" data-action="edit-playlist" aria-label="${h(tr('Edit playlist'))}" aria-haspopup="dialog">${playlistCover(collection)}<span>${icon('edit')}</span></button>`
+    : `<div class="collection-cover ${liked ? 'heart-cover' : local ? 'folder-cover' : ''}">${icon(liked ? 'heart' : local ? 'folder' : 'music')}</div>`;
+  return `<div class="page-heading"><div class="page-heading-row">${cover}<div class="collection-details"><span class="eyebrow">${local ? tr("ALWAYS WITH YOU") : tr("YOUR COLLECTION")}</span><h1>${h(title)}</h1><p>${h(subtitle)}<br>${countLabel(list.length)}</p></div></div></div><div class="page-toolbar${collection || liked ? ' playlist-toolbar' : ''}"><button class="primary-btn" data-action="play-all" ${!list.some(track => track.source !== "unmatched") ? "disabled" : ""}>${icon("play")}${h(tr("Play all"))}</button>${local ? `<button class="secondary-btn" data-action="import" aria-haspopup="dialog">${icon("import")}${h(tr("Import"))}</button>` : `<button class="secondary-btn" data-action="shuffle-all" ${!list.some(track => track.source !== "unmatched") ? "disabled" : ""}>${icon("shuffle")}${h(tr("Shuffle"))}</button>`}${!local && !downloaded && list.some(canDownloadInBulk) ? `<button class="secondary-btn" data-action="download-collection">${icon("download")}${h(tr("Download all"))}</button>` : ""}${(liked || collection) && list.some(track => track.importRecord) ? rematchButton() : ""}${liked && library.liked.length ? `<button class="secondary-btn" data-action="clear-likes" aria-haspopup="dialog">${icon("trash")}${h(tr("Clear likes"))}</button>` : ""}${downloaded ? `<button class="secondary-btn" data-action="download-status">${h(tr("Downloads"))}</button>` : ""}${collection ? `<button class="secondary-btn" data-action="import" aria-haspopup="dialog" data-id="${h(collection.id)}">${icon("import")}${h(tr("Import"))}</button><button class="secondary-btn ${collection.pinnedAt ? "on" : ""}" data-action="pin-playlist" data-id="${h(collection.id)}" aria-pressed="${!!collection.pinnedAt}">${icon("pin")}${collection.pinnedAt ? tr("Unpin") : tr("Pin playlist")}</button><button class="icon-btn" data-action="edit-playlist" title="${h(tr("Edit playlist"))}" aria-label="${h(tr("Edit playlist"))}" aria-haspopup="dialog">${icon("edit")}</button><button class="icon-btn" data-action="delete-playlist" aria-label="${h(tr("Delete playlist"))}">${icon("trash")}</button>` : ""}<select id="sort" aria-label="${h(tr("Sort tracks"))}"><option value="added" ${sort === "added" ? "selected" : ""}>${h(tr("Recently added"))}</option><option value="title" ${sort === "title" ? "selected" : ""}>${h(tr("Song title"))}</option><option value="artist" ${sort === "artist" ? "selected" : ""}>${h(tr("Artist"))}</option></select></div>${results}`;
 }
 
 function renderLibraryPlaylists() {
@@ -585,7 +591,7 @@ function renderLibraryPlaylists() {
     return term.trim() ? playlistSearchEmpty('No playlists match your search.')
       : empty("music", tr("Make a little collection."), tr("For late nights, long walks, or no reason at all."), "create-playlist", tr("Create a playlist"));
   }
-  const cards = playlists.map(p => `<article class="playlist-card"><button class="playlist-open" data-view="playlist:${h(p.id)}"><span class="mini-cover">${playlistCover(p.trackIds)}</span><span><strong>${h(p.name)}</strong><small>${p.pinnedAt ? 'Pinned · ' : ''}${countLabel(p.trackIds.length)}</small></span></button><button class="icon-btn playlist-pin ${p.pinnedAt ? 'on' : ''}" data-action="pin-playlist" data-id="${h(p.id)}" aria-label="${p.pinnedAt ? tr("Unpin") : tr("Pin")} ${h(p.name)}" aria-pressed="${!!p.pinnedAt}">${icon('pin')}</button></article>`).join('');
+  const cards = playlists.map(p => `<article class="playlist-card"><button class="playlist-open" data-view="playlist:${h(p.id)}"><span class="mini-cover">${playlistCover(p)}</span><span><strong>${h(p.name)}</strong><small>${p.pinnedAt ? 'Pinned · ' : ''}${countLabel(p.trackIds.length)}</small></span></button><button class="icon-btn playlist-pin ${p.pinnedAt ? 'on' : ''}" data-action="pin-playlist" data-id="${h(p.id)}" aria-label="${p.pinnedAt ? tr("Unpin") : tr("Pin")} ${h(p.name)}" aria-pressed="${!!p.pinnedAt}">${icon('pin')}</button></article>`).join('');
   return `<div class="playlist-cards">${cards}</div>`;
 }
 
@@ -719,7 +725,7 @@ function updatePlaylistSearch(input) {
 
 function renderSidebar() {
   $("#liked-count").textContent = library.liked.length;
-  $("#playlist-nav").innerHTML = sortPlaylists(library.playlists).map((p) => `<button title="${h(p.name)}" class="playlist-link ${page === `playlist:${p.id}` ? "active" : ""}" data-view="playlist:${h(p.id)}"><span class="mini-cover">${playlistCover(p.trackIds)}</span>${p.pinnedAt ? icon('pin', 'sidebar-pin') : ''}<span>${h(p.name)}</span></button>`).join("");
+  $("#playlist-nav").innerHTML = sortPlaylists(library.playlists).map((p) => `<button title="${h(p.name)}" class="playlist-link ${page === `playlist:${p.id}` ? "active" : ""}" data-view="playlist:${h(p.id)}"><span class="mini-cover">${playlistCover(p)}</span>${p.pinnedAt ? icon('pin', 'sidebar-pin') : ''}<span>${h(p.name)}</span></button>`).join("");
   document.querySelectorAll("[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === page || button.classList.contains("nav-item") && button.dataset.view === "stats" && isStatsPage() || button.dataset.view === "library" && (page === "local" || page === "downloads" || page.startsWith("playlist:"))));
 }
 
@@ -988,7 +994,7 @@ function updateStageSource() {
   const name = list?.name || (preset && tr(preset[1])) || current?.album?.title;
   tag.hidden = !name;
   if (!name) { tag.replaceChildren(); return; }
-  const cover = list ? playlistCover(list.trackIds) : icon(preset?.[0] || 'disc');
+  const cover = list ? playlistCover(list) : icon(preset?.[0] || 'disc');
   tag.innerHTML = `<span class="source-art">${cover}</span><span dir="auto">${h(name)}</span>`;
 }
 
@@ -1508,10 +1514,13 @@ function changeLanguage(lang) {
   languageDialog();
 }
 
-function playlistDialog(rename = false) {
-  const p = rename ? playlist() : null;
-  openDialog(`${dialogTop(rename ? tr("Give it a new name.") : tr("Make a little collection."))}<p class="dialog-description">${h(tr("A soundtrack for whatever you have in mind."))}</p><form id="playlist-form" data-rename="${p?.id || ""}"><label class="dialog-field" for="playlist-name">${h(tr("PLAYLIST NAME"))}</label><input class="dialog-input" id="playlist-name" maxlength="80" required value="${h(p?.name || "")}" placeholder="${h(tr("Something for the late nights"))}"><div class="dialog-buttons"><button type="button" class="secondary-btn" data-action="close-dialog">${h(tr("Cancel"))}</button><button class="primary-btn" type="submit">${rename ? tr("Save name") : tr("Create playlist")}</button></div></form>`);
-  requestAnimationFrame(() => $("#playlist-name").focus());
+function playlistDialog(edit = false) {
+  const p = edit ? playlist() : null;
+  if (edit && !p) return;
+  openDialog(dialogTop(tr(edit ? 'Edit playlist' : 'Create playlist')) + playlistForm(p), 'playlist');
+  const form = $('#playlist-form');
+  bindPlaylistForm(form, cover => playlistCover({ trackIds: p?.trackIds || [], cover }));
+  if (!mobileApp) form.querySelector('#playlist-name').focus();
 }
 
 function trackMenu(id, playlistIndex) {
@@ -2711,7 +2720,7 @@ const actions = {
   "track-menu": (button) => trackMenu(button.dataset.id, Number(button.closest(".track-row")?.dataset.playlistIndex)),
   "close-dialog": closeDialog,
   "create-playlist": () => { pendingTrack = null; playlistDialog(); },
-  "rename-playlist": () => playlistDialog(true),
+  "edit-playlist": () => playlistDialog(true),
   "create-for-track": () => playlistDialog(),
   "add-playlist-track": (button) => addTrackToPlaylist(button.dataset.id, pendingTrack),
   "menu-like": () => { const id = pendingTrack; closeDialog(); return likeTrack(id); },
@@ -2840,7 +2849,11 @@ document.addEventListener("submit", async (event) => {
   const renameId = event.target.dataset.rename;
   const p = renameId ? library.playlists.find((item) => item.id === renameId) : { id: crypto.randomUUID(), name, trackIds: [] };
   if (!p) return;
+  if (event.target.querySelector('[type=submit]').disabled) return;
   p.name = name;
+  const details = playlistDetails({ cover: event.target.elements.cover.value, description: $('#playlist-description').value });
+  if (details.cover) p.cover = details.cover; else delete p.cover;
+  if (details.description) p.description = details.description; else delete p.description;
   if (!renameId) {
     if (pendingTrack && getTrack(pendingTrack)) { remember(getTrack(pendingTrack)); p.trackIds.push(pendingTrack); }
     library.playlists.unshift(p);
@@ -2850,7 +2863,7 @@ document.addEventListener("submit", async (event) => {
     pendingTrack = null;
     closeDialog();
     navigate(`playlist:${p.id}`);
-    toast(renameId ? tr("New name, same good music.") : tr("Playlist created. Make it yours."));
+    toast(renameId ? tr("Playlist saved.") : tr("Playlist created. Make it yours."));
   } catch {}
 });
 

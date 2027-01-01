@@ -70,7 +70,11 @@ class MainActivity : Activity() {
                 chooser?.onReceiveValue(null)
                 chooser = callback
                 val export = params?.acceptTypes?.any { it.contains("json") || it.contains("csv") || it.contains("zip") } == true
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(if (export) "*/*" else "audio/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                val image = params?.acceptTypes?.any { it.startsWith("image/") } == true
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(if (image) "image/*" else if (export) "*/*" else "audio/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, !image)
+                if (image) intent.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/jpeg", "image/png", "image/webp"))
                 try { startActivityForResult(intent, 41) } catch (_: Exception) { chooser?.onReceiveValue(null); chooser = null }
                 return true
             }

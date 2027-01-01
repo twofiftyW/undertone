@@ -434,3 +434,24 @@ dialog[data-kind=audio] { width:min(540px,95vw) }
 #lyrics-source-order button:disabled { opacity:.22 }
 .source-rank { text-align:center; font-size:13px; font-weight:700; color:var(--accent); font-variant-numeric:tabular-nums }
 @media (max-width:420px) { #lyrics-source-order li > div { flex-direction:column } }
+
+/* Playlist details and cover preview */
+.collection-details { min-width:0; overflow-wrap:anywhere; }
+.collection-details p { white-space:pre-line; }
+.playlist-edit-cover, #playlist-preview { padding:0; position:relative; }
+.playlist-edit-cover > span:last-child {
+  position:absolute; bottom:5px; right:5px; display:grid; place-items:center;
+  width:27px; height:27px; color:white; background:#10141bc9; border-radius:50%;
+}
+.playlist-edit-cover > span:last-child .icon { width:15px; height:15px; }
+.mini-cover > img.cover { border-radius:inherit; }
+.playlist-photo-row { display:flex; align-items:center; gap:16px; margin:18px 0; }
+.playlist-photo-row > div { display:grid; justify-items:start; gap:8px; min-width:0; }
+.playlist-photo-row small { color:var(--text-soft); font-size:11px; }
+#playlist-remove { font-size:13px; color:var(--text-soft); padding:4px 0; }
+#playlist-remove:hover { color:var(--text); }
+#playlist-image-error { font-size:13px; color:var(--text); }
+#playlist-form .dialog-field { margin-top:14px; }
+#playlist-description { resize:vertical; font-family:inherit; line-height:1.45; }
+#playlist-description:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+#playlist-form .dialog-buttons { flex-wrap:wrap; }
