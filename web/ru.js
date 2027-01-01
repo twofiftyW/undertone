@@ -50,6 +50,7 @@ export const russian = {
   "Ranked by listening time on this device. Each week is kept for one calendar month after it ends.": "Рейтинг по времени прослушивания на этом устройстве. Статистика хранится один календарный месяц после окончания недели.",
   "Playback verification cancelled.": "Проверка отменена.",
   "Still waiting for verification. You can retry.": "Ожидаем проверку. Можно повторить попытку.",
+  "Verification failed. Retrying in {seconds} seconds…": "Проверка не удалась. Повтор через {seconds} секунд…",
   "Loading verification…": "Загрузка проверки…",
   "Reorder": "Порядок",
   "Play {title} next": "Включить «{title}» следующим",
